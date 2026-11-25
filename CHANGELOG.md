@@ -4,6 +4,13 @@ What each version brings, for users. The build writes the section of the version
 `dist/brackfast-gateway-<version>-changes.md`, next to the archives (for the website). Add a section
 `## X.Y.Z` before tagging `vX.Y.Z`; the newest comes first.
 
+## Next
+
+- **Massive as the data source** (formerly Polygon.io): market data with a Massive API key, put into
+  config.cfg under `[massive]`. Use it with "Use Massive" in the login dialog, Settings "Data source", or
+  `--massive`. History as far back as the plan reaches, and live bars, 15 minutes delayed or real time (with
+  bid and ask) as the plan allows. The account is the simulated one.
+
 ## 0.5.1
 
 (0.5.0 was not published: its launcher had another name.)

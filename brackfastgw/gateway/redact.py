@@ -29,6 +29,11 @@ def credentials(key_id: str, secret_key: str) -> None:
 	_add(secret_key, "<secret>")
 
 
+def secret(value: str, replacement: str) -> None:
+	"""Another source's key (Massive's)."""
+	_add(value, replacement)
+
+
 def account(value: str) -> None:
 	_add(value, mask_account(value))
 

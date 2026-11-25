@@ -18,13 +18,15 @@ from ..protocol import PORT
 log = logging.getLogger("brackfastgw.settings")
 
 
-SOURCES = {"alpaca": "Alpaca", "yahoo": "Yahoo Finance (unofficial)"}     # data_source -> its name in the window
+# data_source -> its name in the window
+SOURCES = {"alpaca": "Alpaca", "massive": "Massive (formerly Polygon)", "yahoo": "Yahoo Finance (unofficial)"}
 
 
 # settings only some data sources have (the others: every source); the window shows a setting only for its sources
 ONLY = {
 	"stock_feed": ("alpaca",),               # Alpaca's feeds
 	"simulate": ("alpaca",),                 # a choice only where there is a real account; else always simulated
+	"massive_feed": ("massive",),            # Massive's streams (the plan decides which one it may use)
 }
 
 
@@ -34,8 +36,10 @@ def applies(setting: str, source: str) -> bool:
 
 
 class GatewaySettings(msgspec.Struct, kw_only=True):
-	data_source: str = "alpaca"              # where the market data comes from: "alpaca" (with its account) | "yahoo"
-	                                         # (yahoo.py: no account, no keys; the account is simulated)
+	data_source: str = "alpaca"              # where the market data comes from: "alpaca" (with its account) | "massive"
+	                                         # (massive.py: its API key, no account) | "yahoo" (yahoo.py: no account, no
+	                                         # keys); without an account the account is simulated
+	massive_feed: str = "delayed"            # Massive's stream: "delayed" (15 min, Starter / Developer) | "realtime" (Advanced)
 	stock_feed: str = ""                     # "" = the account config's stock_feed
 	port: int = 0                            # 0 = the default port (4102, paper and live)
 	local_only: bool = True                  # listen on 127.0.0.1 only, else on all interfaces
