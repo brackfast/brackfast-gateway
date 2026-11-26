@@ -8,6 +8,8 @@ opened mid-minute showed that minute from its first trade after the subscription
 too short a range) until Alpaca's bar replaced it.
 Quotes are sent at most every ``quote_interval`` seconds per symbol (the newest one).
 History comes through the bar cache when there is one (``barcache.py``): Alpaca is asked only for what is missing.
+A screener's data (GetAssets, GetSnapshots): Alpaca's active US equities that trade (kept ASSETS_KEEP), and its
+snapshots, SNAPSHOT_CHUNK symbols a request (the whole market: every asset's).
 """
 from __future__ import annotations
 
@@ -16,8 +18,10 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
-from ..alpaca import Bar as AlpacaBar, BarsParams, Quote as AlpacaQuote, Trade, TradeData, TradesParams, UpdatedBar
-from ..protocol import Bar, BarData, Bars, GetBars, Quote
+from ..alpaca import (
+	Bar as AlpacaBar, BarsParams, GetAssetsParams, Quote as AlpacaQuote, Snapshot, Trade, TradeData, TradesParams, UpdatedBar,
+)
+from ..protocol import AssetData, Bar, BarData, Bars, GetBars, Quote, SnapshotData
 from .barcache import BarCache
 
 TIMEFRAMES = {
@@ -33,6 +37,9 @@ TIMEFRAMES = {
 }
 
 MAX_BARS = 50_000
+SNAPSHOT_CHUNK = 200             # symbols per snapshot request (they go into the URL)
+SNAPSHOT_REQUESTS = 4            # snapshot requests at a time
+ASSETS_KEEP = timedelta(hours=12)    # the list of assets is asked again after this
 WIDE = 0.01                      # latest_quote: a spread above 1 % of the price is no market
 
 
@@ -90,8 +97,21 @@ def _minute(ts: datetime) -> datetime:
 	return ts.replace(second=0, microsecond=0)
 
 
+def snapshot_data(symbol: str, snap: Snapshot) -> SnapshotData | None:
+	"""Alpaca's snapshot as the protocol's: last = the latest trade (else the day's close); None: no price."""
+	day, prev, trade = snap.daily_bar, snap.prev_daily_bar, snap.latest_trade
+	last = trade.price if trade is not None else day.close if day is not None else 0.0
+	ts = trade.timestamp if trade is not None else day.timestamp if day is not None else None
+	if not last or ts is None:
+		return None
+	return SnapshotData(symbol=symbol, ts=ts, last=last, prev_close=prev.close if prev is not None else 0.0,
+		open=day.open if day is not None else 0.0, high=day.high if day is not None else 0.0,
+		low=day.low if day is not None else 0.0, volume=day.volume if day is not None else 0.0)
+
+
 class MarketRelay:
 	provider = "Alpaca"
+	features = ("assets", "snapshots", "market_snapshot")    # Welcome.features: what a screener can ask
 
 	def __init__(self, alpaca: Any, *, publish: Callable[[str, str, Any], None], log: logging.Logger | None = None,
 			bar_interval: float = 0.25, quote_interval: float = 0.1, fill_delay: float = FILL_DELAY,
@@ -116,6 +136,7 @@ class MarketRelay:
 		self._fills: set[asyncio.Task] = set()
 		self._quotes: dict[str, AlpacaQuote] = {}     # newest quote not sent yet
 		self._names: dict[str, str] = {}              # symbol -> the asset's name (Bars.name), asked once
+		self._assets: tuple[datetime, list[AssetData]] | None = None     # GetAssets: (when asked, the list)
 		self._started = False
 		self._flusher: asyncio.Task | None = None
 		stocks = alpaca.stocks
@@ -207,6 +228,41 @@ class MarketRelay:
 				return Quote(symbol=symbol, ts=t.timestamp, bid=t.price, bid_size=0.0, ask=t.price, ask_size=0.0)
 		return Quote(symbol=symbol, ts=q.timestamp, bid=q.bid_price, bid_size=q.bid_size, ask=q.ask_price,
 			ask_size=q.ask_size)
+
+	# -- a screener's data --------------------------------------------------------
+
+	async def get_assets(self) -> list[AssetData]:
+		"""The active US equities that trade (not OTC), by symbol; kept ASSETS_KEEP."""
+		now = self.clock()
+		if self._assets is not None and now - self._assets[0] < ASSETS_KEEP:
+			return self._assets[1]
+		rows = await self.alpaca.trading.get_assets(GetAssetsParams(status="active", asset_class="us_equity"))
+		assets = sorted((AssetData(symbol=a.symbol, name=a.name or "", exchange=a.exchange or "") for a in rows
+			if a.tradable and (a.exchange or "") != "OTC"), key=lambda a: a.symbol)
+		for a in assets:
+			self._names.setdefault(a.symbol, a.name)
+		self._assets = (now, assets)
+		return assets
+
+	async def get_snapshots(self, symbols: list[str]) -> tuple[list[SnapshotData], str]:
+		"""The symbols' snapshots (none: every asset's), and how old they are: the feed's ("delayed_sip": 15
+		minutes, else real-time)."""
+		if not symbols:
+			symbols = [a.symbol for a in await self.get_assets()]
+		gate = asyncio.Semaphore(SNAPSHOT_REQUESTS)
+
+		async def chunk(part: list[str]) -> dict[str, Snapshot]:
+			async with gate:
+				return await self.alpaca.data.get_snapshots(part)
+
+		parts = [symbols[k:k + SNAPSHOT_CHUNK] for k in range(0, len(symbols), SNAPSHOT_CHUNK)]
+		out: list[SnapshotData] = []
+		for found in await asyncio.gather(*(chunk(p) for p in parts)):
+			for symbol, snap in sorted(found.items()):
+				data = snapshot_data(symbol, snap) if snap is not None else None
+				if data is not None:
+					out.append(data)
+		return out, ("delayed" if self.feed == "delayed_sip" else "realtime")
 
 	async def check(self) -> None:
 		"""The keys work (raises otherwise): asked when no account at Alpaca is used, which would show it."""

@@ -20,9 +20,9 @@ from aiohttp import web
 from .. import __version__
 from ..alpaca import Alpaca
 from ..protocol import (
-	FINAL, PROTOCOL_VERSION, Account, CancelAll, CancelOrder, ClosePosition, Event, FlattenAll, GetBars, Hello,
-	Message, Order, Position, ReplaceOrder, Reply, Status, SubmitBracket, SubmitOco, SubmitOrder, Subscribe,
-	Unsubscribe, Welcome, decode_client, encode,
+	FINAL, PROTOCOL_VERSION, Account, Assets, CancelAll, CancelOrder, ClosePosition, Event, FlattenAll, GetAssets,
+	GetBars, GetSnapshots, Hello, Message, Order, Position, ReplaceOrder, Reply, Snapshots, Status, SubmitBracket,
+	SubmitOco, SubmitOrder, Subscribe, Unsubscribe, Welcome, decode_client, encode,
 )
 from .barcache import BarCache
 from .broker import AlpacaBroker, Broker
@@ -368,7 +368,8 @@ class GatewayCore:
 
 	def _welcome(self, client: Client) -> None:
 		client.send(Welcome(protocol=PROTOCOL_VERSION, gateway=f"brackfastgw {__version__}", broker=self.broker.name,
-			environment=self.broker.environment, account=self.account.account if self.account else ""))
+			environment=self.broker.environment, account=self.account.account if self.account else "",
+			features=list(getattr(self.market, "features", ()))))
 		client.send(self.status)
 		if self.account is not None:
 			client.send(self.account)
@@ -418,6 +419,10 @@ class GatewayCore:
 				self._spawn(self.flatten(client))
 			case GetBars():
 				self._spawn(self._get_bars(cmd, client))
+			case GetAssets():
+				self._spawn(self._get_assets(cmd, client))
+			case GetSnapshots():
+				self._spawn(self._get_snapshots(cmd, client))
 			case Subscribe():
 				symbols = [s.upper() for s in cmd.symbols if SYMBOL_RE.match(s.upper())]
 				quotes = [s for s in symbols if cmd.quotes and s not in client.quotes]
@@ -629,6 +634,37 @@ class GatewayCore:
 	async def _get_bars(self, cmd: GetBars, client: Client) -> None:
 		client.send(await self.market.get_bars(GetBars(request_id=cmd.request_id, symbol=cmd.symbol.upper(),
 			timeframe=cmd.timeframe, start=cmd.start, end=cmd.end, limit=cmd.limit)))
+
+	async def _get_assets(self, cmd: GetAssets, client: Client) -> None:
+		"""The data source's list of assets (a screener's universe); a source without one says so."""
+		fetch = getattr(self.market, "get_assets", None)
+		if fetch is None or "assets" not in getattr(self.market, "features", ()):
+			client.send(Assets(request_id=cmd.request_id, assets=[], text=f"{self.market.provider}: no list of assets"))
+			return
+		try:
+			assets = await fetch()
+		except Exception as exc:
+			self.log.warning("assets failed: %s", exc)
+			client.send(Assets(request_id=cmd.request_id, assets=[], text=str(exc)))
+			return
+		client.send(Assets(request_id=cmd.request_id, assets=assets))
+
+	async def _get_snapshots(self, cmd: GetSnapshots, client: Client) -> None:
+		"""Many symbols' numbers of the day (none: the whole market, where the source has it)."""
+		features = getattr(self.market, "features", ())
+		symbols = [s.upper() for s in cmd.symbols if SYMBOL_RE.match(s.upper())]
+		fetch = getattr(self.market, "get_snapshots", None)
+		if fetch is None or ("market_snapshot" if not symbols else "snapshots") not in features:
+			what = "the whole market" if not symbols else "snapshots"
+			client.send(Snapshots(request_id=cmd.request_id, snapshots=[], text=f"{self.market.provider}: no {what}"))
+			return
+		try:
+			snapshots, delay = await fetch(symbols)
+		except Exception as exc:
+			self.log.warning("snapshots failed: %s", exc)
+			client.send(Snapshots(request_id=cmd.request_id, snapshots=[], text=str(exc)))
+			return
+		client.send(Snapshots(request_id=cmd.request_id, snapshots=snapshots, delay=delay))
 
 	async def clear_bar_cache(self, source: str = "") -> None:
 		"""The bars kept on disk for a data source removed ("": every source). This gateway's own source keeps its

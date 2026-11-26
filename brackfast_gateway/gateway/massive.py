@@ -16,6 +16,12 @@ broker (``sim.py``): Massive has market data, no orders. It needs a Massive API 
 - What a plan includes: every plan has the history (Basic: end of day, 2 years); the websocket needs Starter or more
   (15 minutes delayed), real-time and quotes Advanced. A stream the plan does not include is refused at login:
   logged, tried again every few minutes.
+- A screener's data (GetAssets, GetSnapshots), on every plan: the assets from ``/v3/reference/tickers`` (1000 a
+  page, ``next_url``; about 12 pages; kept ASSETS_KEEP). Snapshots from ``/v2/snapshot/.../tickers`` where the plan
+  has them (Starter: 15 minutes delayed, Advanced: real-time); the free plan (Basic: no snapshots, 5 requests a
+  minute, end of day) from the grouped daily bars ``/v2/aggs/grouped/locale/us/market/stocks/{date}``: every
+  ticker's day bar in one request, the last two trading days give last and previous close (``delay`` "end_of_day";
+  past days kept for the gateway's run). Requests the plan's limit refuses (429) are waited for, PATIENT times.
 """
 from __future__ import annotations
 
@@ -29,7 +35,7 @@ from zoneinfo import ZoneInfo
 import aiohttp
 import msgspec
 
-from ..protocol import Bar, BarData, Bars, GetBars, Quote
+from ..protocol import AssetData, Bar, BarData, Bars, GetBars, Quote, SnapshotData
 from .barcache import BarCache
 
 NEW_YORK = ZoneInfo("America/New_York")
@@ -43,6 +49,10 @@ DAY = timedelta(days=1)
 COMPLETE_DELAY = 5.0                             # s after a minute's last second bar without its AM: completed here
 STALE = 70.0                                     # s without a second bar: the forming minute is over
 RETRIES = 3                                      # HTTP 429 (too many requests): tries in all
+PATIENT = 12                                     # tries for a screener's requests (the free plan: 5 a minute)
+ASSETS_KEEP = timedelta(hours=12)                # the list of assets is asked again after this
+ASSET_PAGES = 40                                 # reference pages at most (1000 each)
+SKIP_TYPES = frozenset({"WARRANT", "RIGHT", "UNIT", "BASKET", "LT"})    # not in a screener's universe
 
 # timeframe -> (multiplier, Massive's timespan, a bar's length)
 TIMEFRAMES: dict[str, tuple[int, str, timedelta]] = {
@@ -175,6 +185,9 @@ class MassiveRelay:
 		self._flusher: asyncio.Task | None = None
 		self._tasks: set[asyncio.Task] = set()
 		self._stopping = False
+		self._assets: tuple[datetime, list[AssetData]] | None = None    # GetAssets: (when asked, the list)
+		self._grouped: dict[date, list[dict]] = {}   # past trading days' grouped day bars (the free plan's snapshot)
+		self.has_snapshots: bool | None = None    # the plan's snapshots: None not asked yet, False refused (free)
 
 	@property
 	def symbols(self) -> int:
@@ -209,16 +222,17 @@ class MassiveRelay:
 
 	# -- REST ---------------------------------------------------------------------------
 
-	async def _get(self, path_or_url: str, params: dict[str, str] | None = None) -> dict:
-		"""A REST answer as JSON; HTTP 429 waited for and tried again, other errors as MassiveError."""
+	async def _get(self, path_or_url: str, params: dict[str, str] | None = None, retries: int = RETRIES) -> dict:
+		"""A REST answer as JSON; HTTP 429 waited for and tried again (``retries`` tries in all), other errors as
+		MassiveError."""
 		url = path_or_url if path_or_url.startswith("http") else self.rest_url + path_or_url
-		for attempt in range(1, RETRIES + 1):
+		for attempt in range(1, retries + 1):
 			async with self._requests:
 				async with self._http().get(url, params=params) as response:
 					body = await response.read()
 					status = response.status
 					retry_after = response.headers.get("Retry-After", "")
-			if status == 429 and attempt < RETRIES:
+			if status == 429 and attempt < retries:
 				wait = float(retry_after) if retry_after.replace(".", "", 1).isdigit() else 12.0
 				self.log.info("Massive: too many requests, again in %.0f s", wait)
 				await asyncio.sleep(min(wait, 60.0))
@@ -234,6 +248,93 @@ class MassiveRelay:
 				raise MassiveError(f"Massive: {message}" if message else f"Massive answered HTTP {status}")
 			return data
 		raise MassiveError("Massive: too many requests")     # not reached
+
+	# -- a screener's data --------------------------------------------------------
+
+	features = ("assets", "snapshots", "market_snapshot")    # Welcome.features: on every plan (see the module)
+
+	async def get_assets(self) -> list[AssetData]:
+		"""The active US stocks and ETFs (not warrants, rights, units), by symbol; kept ASSETS_KEEP."""
+		now = self.clock()
+		if self._assets is not None and now - self._assets[0] < ASSETS_KEEP:
+			return self._assets[1]
+		url: str | None = "/v3/reference/tickers"
+		params: dict[str, str] | None = {"market": "stocks", "active": "true", "limit": "1000"}
+		rows: list[dict] = []
+		for _page in range(ASSET_PAGES):
+			if not url:
+				break
+			data = await self._get(url, params, retries=PATIENT)
+			rows.extend(data.get("results") or [])
+			url, params = data.get("next_url"), None
+		assets = sorted({r["ticker"]: AssetData(symbol=r["ticker"], name=r.get("name") or "",
+			exchange=r.get("primary_exchange") or "") for r in rows
+			if r.get("ticker") and r.get("type") not in SKIP_TYPES}.values(), key=lambda a: a.symbol)
+		for a in assets:
+			self._names.setdefault(a.symbol, a.name)
+		self._assets = (now, assets)
+		return assets
+
+	async def get_snapshots(self, symbols: list[str]) -> tuple[list[SnapshotData], str]:
+		"""The symbols' numbers of the day (none: the whole market) and how old they are: the plan's snapshots
+		(Starter and more), else (the free plan) the last two trading days' grouped day bars, end of day."""
+		if self.has_snapshots is not False:
+			params = {"tickers": ",".join(symbols)} if symbols else None
+			try:
+				data = await self._get("/v2/snapshot/locale/us/markets/stocks/tickers", params)
+			except MassiveError as exc:
+				if "too many" in str(exc).lower():
+					raise
+				self.has_snapshots = False           # the free plan: not asked again during this run
+				self.log.info("Massive: no snapshots on this plan (%s): the grouped day bars, end of day", exc)
+			else:
+				self.has_snapshots = True
+				out = [d for d in (massive_snapshot(t) for t in data.get("tickers") or []) if d is not None]
+				return sorted(out, key=lambda d: d.symbol), ("realtime" if self.feed == "realtime" else "delayed")
+		days = await self._last_days(2)
+		if not days:
+			raise MassiveError("Massive: no trading day's bars in the last days")
+		latest = days[0][1]
+		previous = {r.get("T"): float(r.get("c") or 0) for r in days[1][1]} if len(days) > 1 else {}
+		wanted = set(symbols)
+		out = [SnapshotData(symbol=r["T"], ts=_at(r.get("t") or 0), last=float(r.get("c") or 0),
+			prev_close=previous.get(r["T"], 0.0), open=float(r.get("o") or 0), high=float(r.get("h") or 0),
+			low=float(r.get("l") or 0), volume=float(r.get("v") or 0))
+			for r in latest if r.get("T") and (not wanted or r["T"] in wanted) and r.get("c")]
+		return sorted(out, key=lambda d: d.symbol), "end_of_day"
+
+	async def _last_days(self, n: int) -> list[tuple[date, list[dict]]]:
+		"""The newest ``n`` trading days' grouped day bars, newest first (weekends not asked, holidays found empty;
+		at most ten days back)."""
+		today = self.clock().astimezone(NEW_YORK).date()
+		found: list[tuple[date, list[dict]]] = []
+		for back in range(11):
+			day = today - timedelta(days=back)
+			if day.weekday() >= 5:
+				continue
+			rows = await self._grouped_day(day, today)
+			if rows:
+				found.append((day, rows))
+				if len(found) == n:
+					break
+		return found
+
+	async def _grouped_day(self, day: date, today: date) -> list[dict]:
+		"""Every ticker's day bar of one day (``/v2/aggs/grouped``); a past day's kept, today's asked each time (the
+		free plan has it only after the close: refused or empty before)."""
+		if day in self._grouped:
+			return self._grouped[day]
+		try:
+			data = await self._get(f"/v2/aggs/grouped/locale/us/market/stocks/{day.isoformat()}", {"adjusted": "true"},
+				retries=PATIENT)
+		except MassiveError as exc:
+			if day < today or "too many" in str(exc).lower():
+				raise
+			return []                                # today's not there yet
+		rows = data.get("results") or []
+		if day < today:
+			self._grouped[day] = rows
+		return rows
 
 	async def _fetch(self, symbol: str, timeframe: str, start: datetime, end: datetime, limit: int) -> list[BarData]:
 		"""The newest ``limit`` bars with start <= ts <= end, newest first."""
@@ -523,6 +624,21 @@ def snapshot_quote(symbol: str, ticker: dict) -> Quote | None:
 	if not price > 0:
 		return None
 	return Quote(symbol=symbol, ts=ts, bid=price, bid_size=0.0, ask=price, ask_size=0.0)
+
+
+def massive_snapshot(ticker: dict) -> SnapshotData | None:
+	"""A full-market snapshot's ticker as the protocol's: last = its last trade, else its minute's or day's close;
+	None: no price."""
+	symbol = ticker.get("ticker")
+	day, prev = ticker.get("day") or {}, ticker.get("prevDay") or {}
+	lt, minute = ticker.get("lastTrade") or {}, ticker.get("min") or {}
+	last = float(lt.get("p") or minute.get("c") or day.get("c") or 0)
+	if not symbol or not last > 0:
+		return None
+	ts = _ns(lt.get("t")) if lt.get("t") else _ns(ticker.get("updated"))
+	return SnapshotData(symbol=symbol, ts=ts, last=last, prev_close=float(prev.get("c") or 0),
+		open=float(day.get("o") or 0), high=float(day.get("h") or 0), low=float(day.get("l") or 0),
+		volume=float(day.get("v") or 0))
 
 
 def _ns(value: Any) -> datetime:

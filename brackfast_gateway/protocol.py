@@ -107,6 +107,21 @@ class GetBars(Message, tag="get_bars"):
 	limit: int = 1000                   # the newest ``limit`` bars up to ``end``
 
 
+class GetAssets(Message, tag="get_assets"):
+	"""The symbols the data source has (US stocks and ETFs that trade), answered with ``Assets``. Only when the
+	gateway's ``Welcome.features`` has "assets" (older gateways do not know this message)."""
+	request_id: int
+
+
+class GetSnapshots(Message, tag="get_snapshots"):
+	"""Many symbols' numbers of the day at once (last, previous close, the day's open / high / low / volume),
+	answered with ``Snapshots``. ``symbols`` empty: the whole market, when ``Welcome.features`` has
+	"market_snapshot"; else when it has "snapshots". A data source without a live snapshot (Massive's free plan)
+	answers with the last trading day's end-of-day numbers (``Snapshots.delay``)."""
+	request_id: int
+	symbols: list[str] = msgspec.field(default_factory=list)
+
+
 class Subscribe(Message, tag="subscribe"):
 	"""Live data for symbols: ``Quote`` and / or ``Bar`` (1m, forming and complete)."""
 	symbols: list[str]
@@ -128,6 +143,9 @@ class Welcome(Message, tag="welcome"):
 	broker: str                         # "alpaca"
 	environment: str                    # "paper" | "live"
 	account: str                        # account number
+	# what this gateway can answer beyond the first protocol 3 (older gateways send none; older clients ignore it):
+	# "assets" (GetAssets), "snapshots" (GetSnapshots with symbols), "market_snapshot" (GetSnapshots without)
+	features: list[str] = msgspec.field(default_factory=list)
 
 
 class Status(Message, tag="status"):
@@ -231,6 +249,41 @@ class Bars(Message, tag="bars"):
 	                                    # older gateways leave it out, older clients ignore it)
 
 
+class AssetData(msgspec.Struct, array_like=True, gc=False):
+	"""One asset as an array [symbol, name, exchange]."""
+	symbol: str
+	name: str = ""
+	exchange: str = ""
+
+
+class Assets(Message, tag="assets"):
+	"""Answer to GetAssets, by symbol."""
+	request_id: int
+	assets: list[AssetData]
+	text: str = ""                      # error text when the request failed (assets empty)
+
+
+class SnapshotData(msgspec.Struct, array_like=True, gc=False):
+	"""One symbol's day as an array [symbol, ts, last, prev_close, open, high, low, volume]; ts: the time of ``last``
+	(a trade, or the day bar's start for end-of-day numbers). 0.0: not known."""
+	symbol: str
+	ts: datetime
+	last: float
+	prev_close: float
+	open: float
+	high: float
+	low: float
+	volume: float
+
+
+class Snapshots(Message, tag="snapshots"):
+	"""Answer to GetSnapshots, by symbol; symbols the source does not know are left out."""
+	request_id: int
+	snapshots: list[SnapshotData]
+	delay: str = ""                     # how old the numbers are: "realtime" | "delayed" (15 min) | "end_of_day"
+	text: str = ""                      # error text when the request failed (snapshots empty)
+
+
 class Bar(Message, tag="bar"):
 	"""Live 1m bar: forming (complete False, sent again as it changes) or complete."""
 	symbol: str
@@ -262,9 +315,9 @@ class Event(Message, tag="event"):
 
 ClientMessage = (
 	Hello | SubmitBracket | SubmitOco | SubmitOrder | ReplaceOrder | CancelOrder | CancelAll | ClosePosition
-	| FlattenAll | GetBars | Subscribe | Unsubscribe
+	| FlattenAll | GetBars | GetAssets | GetSnapshots | Subscribe | Unsubscribe
 )
-GatewayMessage = Welcome | Status | Account | Position | Order | Fill | Reply | Bars | Bar | Quote | Event
+GatewayMessage = Welcome | Status | Account | Position | Order | Fill | Reply | Bars | Assets | Snapshots | Bar | Quote | Event
 
 _encoder = msgspec.msgpack.Encoder()
 _client_decoder = msgspec.msgpack.Decoder(ClientMessage)
