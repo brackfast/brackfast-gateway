@@ -28,6 +28,9 @@ uv run brackfast-gateway --yahoo         # Yahoo Finance's market data (unoffici
 uv run brackfast-gateway --massive       # Massive's market data (formerly Polygon), its API key
 ```
 
+On Windows `.\brackfast-gateway.cmd` (`.\brack` + Tab) does the same as `uv run brackfast-gateway`, with the same
+options.
+
 ### Simulated account
 
 With `--simulate` (or Settings, Simulation tab, "Simulated account") no order reaches Alpaca: orders stay in the gateway
