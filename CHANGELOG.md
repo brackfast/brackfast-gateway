@@ -7,7 +7,8 @@ What each version brings, for users. The build writes the section of the version
 ## Next
 
 - **A screener's data**: two new messages for clients (Brackfast Charts' watchlists and screener): the list
-  of symbols, and many symbols' numbers of the day at once (last, previous close, open, high, low, volume).
+  of symbols, and many symbols' numbers of the day at once (last, previous close, open, high, low, volume,
+  the previous day's volume, and with Alpaca for given symbols the pre-market volume).
   Alpaca: real-time (or 15 minutes delayed with `delayed_sip`). Massive on every plan: with snapshots (Starter
   and more) as the plan delivers them, on the free plan the last trading day's end-of-day numbers (the whole
   market in one request). Yahoo Finance: the numbers for given symbols. Outside the regular session also the

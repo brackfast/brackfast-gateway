@@ -45,6 +45,8 @@ SNAPSHOT_CHUNK = 200             # symbols per snapshot request (they go into th
 SNAPSHOT_REQUESTS = 4            # snapshot requests at a time
 ASSETS_KEEP = timedelta(hours=12)    # the list of assets is asked again after this
 NEW_YORK = ZoneInfo("America/New_York")
+PREMARKET_START = dtime(4, 0)          # New York: when the pre-market begins
+PREMARKET_FRESH = timedelta(seconds=30)  # during the pre-market a symbol's volume so far is asked again after this
 CLOSE_LOOKBACK = timedelta(minutes=30)   # a symbol's regular close: its last minute bar this long before the end at most
 WIDE = 0.01                      # latest_quote: a spread above 1 % of the price is no market
 
@@ -120,7 +122,8 @@ def snapshot_data(symbol: str, snap: Snapshot) -> SnapshotData | None:
 		return None
 	return SnapshotData(symbol=symbol, ts=ts, last=last, prev_close=prev.close if prev is not None else 0.0,
 		open=day.open if day is not None else 0.0, high=day.high if day is not None else 0.0,
-		low=day.low if day is not None else 0.0, volume=day.volume if day is not None else 0.0)
+		low=day.low if day is not None else 0.0, volume=day.volume if day is not None else 0.0,
+		prev_volume=prev.volume if prev is not None else 0.0)
 
 
 class MarketRelay:
@@ -153,6 +156,8 @@ class MarketRelay:
 		self._assets: tuple[datetime, list[AssetData]] | None = None     # GetAssets: (when asked, the list)
 		self._calendar: tuple[date, list[tuple[datetime, datetime]]] | None = None   # (asked on, sessions' open / close)
 		self._closes: dict[datetime, dict[str, float]] = {}     # a session's end -> its symbols' regular closes
+		# a pre-market's start -> symbol -> (when asked, its volume, final: asked after the open)
+		self._premarket: dict[datetime, dict[str, tuple[datetime, float, bool]]] = {}
 		self._started = False
 		self._flusher: asyncio.Task | None = None
 		stocks = alpaca.stocks
@@ -263,6 +268,7 @@ class MarketRelay:
 	async def get_snapshots(self, symbols: list[str]) -> tuple[list[SnapshotData], str]:
 		"""The symbols' snapshots (none: every asset's), and how old they are: the feed's ("delayed_sip": 15
 		minutes, else real-time)."""
+		listed = bool(symbols)                        # given symbols (a watchlist): also their pre-market volume
 		if not symbols:
 			symbols = [a.symbol for a in await self.get_assets()]
 		gate = asyncio.Semaphore(SNAPSHOT_REQUESTS)
@@ -285,11 +291,29 @@ class MarketRelay:
 			closes = {}
 		for d in out:
 			d.close = closes.get(d.symbol, 0.0)
+		if listed:
+			try:
+				volumes = await self.premarket_volumes([d.symbol for d in out])
+			except Exception as exc:                 # only the pre-market volume is missing
+				self.log.info("pre-market volumes: %s", exc)
+				volumes = {}
+			for d in out:
+				d.premarket_volume = volumes.get(d.symbol, 0.0)
 		return out, ("delayed" if self.feed == "delayed_sip" else "realtime")
 
 	async def last_session_end(self) -> datetime | None:
 		"""Outside the regular session: when the last one ended (Alpaca's calendar: half days end earlier); None:
 		in a session now, or no session in the last ten days."""
+		now = self.clock()
+		for opens, ends in reversed(await self._sessions()):
+			if opens <= now < ends:
+				return None
+			if ends <= now:
+				return ends
+		return None
+
+	async def _sessions(self) -> list[tuple[datetime, datetime]]:
+		"""The last ten days' sessions (open, close) from Alpaca's calendar, asked once a day."""
 		now = self.clock()
 		today = now.astimezone(NEW_YORK).date()
 		if self._calendar is None or self._calendar[0] != today:
@@ -301,12 +325,39 @@ class MarketRelay:
 				ends = datetime.combine(day, dtime.fromisoformat(d.close), NEW_YORK).astimezone(timezone.utc)
 				sessions.append((opens, ends))
 			self._calendar = (today, sorted(sessions))
-		for opens, ends in reversed(self._calendar[1]):
-			if opens <= now < ends:
-				return None
-			if ends <= now:
-				return ends
-		return None
+		return self._calendar[1]
+
+	async def premarket_volumes(self, symbols: list[str]) -> dict[str, float]:
+		"""Each symbol's pre-market volume (4:00 to the open, New York) of the latest trading day whose pre-market has
+		begun, from 30 minute bars: during it the volume so far (asked again after PREMARKET_FRESH), after the open
+		the whole pre-market's (kept for the day). {}: no such day in the last ten days."""
+		now = self.clock()
+		day = None
+		for opens, _ends in reversed(await self._sessions()):
+			start = datetime.combine(opens.astimezone(NEW_YORK).date(), PREMARKET_START, NEW_YORK).astimezone(timezone.utc)
+			if start <= now:
+				day = (start, opens)
+				break
+		if day is None or not symbols:
+			return {}
+		start, opens = day
+		end, final = min(now, opens), now >= opens
+		book = self._premarket.setdefault(start, {})
+		for old in [k for k in self._premarket if k != start]:
+			del self._premarket[old]
+		missing = [s for s in symbols if s not in book or (not book[s][2] and now - book[s][0] >= PREMARKET_FRESH)]
+		for k in range(0, len(missing), SNAPSHOT_CHUNK):
+			part = missing[k:k + SNAPSHOT_CHUNK]
+			found = dict.fromkeys(part, 0.0)
+			if end > start:
+				params = BarsParams(symbols=part, timeframe="30Min", start=start, end=end - timedelta(seconds=1),
+					limit=10_000)
+				async for page in self.alpaca.data.iter_bars(params):
+					for symbol, bars in (page.data or {}).items():
+						found[symbol] = found.get(symbol, 0.0) + sum(float(b.volume) for b in bars)
+			for symbol, volume in found.items():
+				book[symbol] = (now, volume, final)
+		return {s: book[s][1] for s in symbols if s in book and book[s][1]}
 
 	async def regular_closes(self, symbols: list[str]) -> dict[str, float]:
 		"""Outside the regular session: each symbol's close at the last session's end (its last minute bar within

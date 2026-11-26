@@ -306,11 +306,11 @@ class MassiveRelay:
 		if not days:
 			raise MassiveError("Massive: no trading day's bars in the last days")
 		latest = days[0][1]
-		previous = {r.get("T"): float(r.get("c") or 0) for r in days[1][1]} if len(days) > 1 else {}
+		previous = {r.get("T"): (float(r.get("c") or 0), float(r.get("v") or 0)) for r in days[1][1]} if len(days) > 1 else {}
 		wanted = set(symbols)
 		out = [SnapshotData(symbol=r["T"], ts=_at(r.get("t") or 0), last=float(r.get("c") or 0),
-			prev_close=previous.get(r["T"], 0.0), open=float(r.get("o") or 0), high=float(r.get("h") or 0),
-			low=float(r.get("l") or 0), volume=float(r.get("v") or 0))
+			prev_close=previous.get(r["T"], (0.0, 0.0))[0], open=float(r.get("o") or 0), high=float(r.get("h") or 0),
+			low=float(r.get("l") or 0), volume=float(r.get("v") or 0), prev_volume=previous.get(r["T"], (0.0, 0.0))[1])
 			for r in latest if r.get("T") and (not wanted or r["T"] in wanted) and r.get("c")]
 		return sorted(out, key=lambda d: d.symbol), "end_of_day"
 
@@ -668,7 +668,7 @@ def massive_snapshot(ticker: dict) -> SnapshotData | None:
 	ts = _ns(lt.get("t")) if lt.get("t") else _ns(ticker.get("updated"))
 	return SnapshotData(symbol=symbol, ts=ts, last=last, prev_close=float(prev.get("c") or 0),
 		open=float(day.get("o") or 0), high=float(day.get("h") or 0), low=float(day.get("l") or 0),
-		volume=float(day.get("v") or 0))
+		volume=float(day.get("v") or 0), prev_volume=float(prev.get("v") or 0))
 
 
 def _ns(value: Any) -> datetime:

@@ -267,11 +267,17 @@ class Assets(Message, tag="assets"):
 
 
 class SnapshotData(msgspec.Struct, array_like=True, gc=False):
-	"""One symbol's day as an array [symbol, ts, last, prev_close, open, high, low, volume, close]; ts: the time of
+	"""One symbol's day as an array [symbol, ts, last, prev_close, open, high, low, volume, close, prev_volume,
+	premarket_volume]; ts:
+	the time of
 	``last`` (a trade, or the day bar's start for end-of-day numbers). 0.0: not known. ``close``: outside the regular
 	session, its last close (the 16:00 one, a half day's earlier) that the extended hours' change is measured
 	against (pre-market: the previous session's, after hours: today's); 0.0 during the session, or where the source
-	does not know it (an older gateway's array has no ninth element)."""
+	does not know it (an older gateway's array has no ninth element). ``prev_volume``: the previous trading day's
+	volume (the day ``prev_close`` closed), 0.0 where not known (older gateways: no tenth element).
+	``premarket_volume``: shares traded 4:00 - 9:30 New York on the latest trading day whose pre-market has begun
+	(during it: so far; after the open: fixed); 0.0 where not known (Alpaca for given symbols only, not the whole
+	market; Massive, Yahoo, older gateways)."""
 	symbol: str
 	ts: datetime
 	last: float
@@ -281,6 +287,8 @@ class SnapshotData(msgspec.Struct, array_like=True, gc=False):
 	low: float
 	volume: float
 	close: float = 0.0
+	prev_volume: float = 0.0
+	premarket_volume: float = 0.0
 
 
 class Snapshots(Message, tag="snapshots"):

@@ -82,7 +82,7 @@ class ScreenerMassive(FakeMassive):
 				status=403)
 		wanted = set((request.query.get("tickers") or "").split(",")) - {""}
 		ns = int(NOW.timestamp() * 1e9)
-		tickers = [{"ticker": s, "day": {"o": 1, "h": 3, "l": 0.5, "c": 2, "v": 500}, "prevDay": {"c": 1.5},
+		tickers = [{"ticker": s, "day": {"o": 1, "h": 3, "l": 0.5, "c": 2, "v": 500}, "prevDay": {"c": 1.5, "v": 700},
 			"lastTrade": {"p": 2.25, "t": ns}, "updated": ns} for s, *_ in TICKERS if not wanted or s in wanted]
 		return web.json_response({"status": "OK", "count": len(tickers), "tickers": tickers})
 
@@ -104,7 +104,7 @@ async def test_massive_free_plan_assets_and_end_of_day_snapshots():
 		aaa = snaps[0]
 		assert (aaa.last, aaa.prev_close, aaa.open, aaa.volume) == (close("AAA", monday), close("AAA", friday),
 			close("AAA", monday) - 1, 1000.0)
-		assert aaa.ts.date() == monday
+		assert aaa.ts.date() == monday and aaa.prev_volume == 1000.0     # Friday's
 		before = len(fake.requests)
 		snaps, _ = await relay.get_snapshots(["DDD", "zzz"])
 		assert [s.symbol for s in snaps] == ["DDD"]
@@ -130,6 +130,7 @@ async def test_massive_plan_with_snapshots():
 		snaps, delay = await relay.get_snapshots(["BBB", "AAA"])
 		assert delay == "delayed" and relay.has_snapshots is True
 		assert [(s.symbol, s.last, s.prev_close, s.high) for s in snaps] == [("AAA", 2.25, 1.5, 3.0), ("BBB", 2.25, 1.5, 3.0)]
+		assert snaps[0].prev_volume == 700.0
 		assert not any("grouped" in p for p in fake.requests)
 		await relay.stop()
 	assert massive_snapshot({"ticker": "X", "day": {"c": 0}}) is None             # no price at all
@@ -226,6 +227,7 @@ async def test_alpaca_assets_and_snapshots_in_chunks():
 	assert len(snaps) == 404                                                     # S001 has no snapshot
 	s = snaps[0]
 	assert (s.symbol, s.last, s.prev_close, s.open, s.volume) == ("S002", 5.0, 4.5, 4.0, 9000.0)
+	assert s.prev_volume == 8000.0
 	assert snapshot_data("X", msgspec.convert({}, Snapshot)) is None
 	assert all(s.close == 0.0 for s in snaps)                   # NOW: Tuesday 13:00 New York, in the session
 
@@ -238,7 +240,8 @@ async def test_alpaca_regular_close_from_the_calendar():
 	snaps, _ = await relay.get_snapshots(["S003", "S002"])
 	by = {s.symbol: s for s in snaps}
 	assert by["S003"].close == 9.0 and by["S002"].close == 0.0   # the last minute bar's close; no trades: not known
-	assert alpaca.bar_requests[-1].end == datetime(2026, 11, 25, 17, 59, 59, tzinfo=UTC)
+	closes = [p for p in alpaca.bar_requests if p.timeframe == "1Min"]
+	assert closes[-1].end == datetime(2026, 11, 25, 17, 59, 59, tzinfo=UTC)
 	asked = len(alpaca.bar_requests)
 	await relay.get_snapshots(["S003"])
 	assert len(alpaca.bar_requests) == asked                     # kept for the session
@@ -253,6 +256,10 @@ def test_messages_round_trip():
 	snaps = Snapshots(request_id=3, snapshots=[SnapshotData(symbol="A", ts=NOW, last=1, prev_close=0.5, open=1, high=2,
 		low=0.5, volume=10)], delay="end_of_day")
 	assert decode_gateway(encode(snaps)) == snaps
+	nine = msgspec.msgpack.encode({"msg": "snapshots", "request_id": 3, "snapshots": [["A", NOW.isoformat(), 1, 0.5, 1, 2,
+		0.5, 10, 0.75]]})
+	old = decode_gateway(nine).snapshots[0]
+	assert (old.close, old.prev_volume) == (0.75, 0.0)                         # an older gateway's: not known
 	assert decode_gateway(encode(Assets(request_id=1, assets=[AssetData(symbol="A", name="A Corp")]))).assets[0].name == "A Corp"
 	assert decode_gateway(encode(Assets(request_id=1, assets=[AssetData("A", "A Corp", "NYSE", "easy")]))).assets[0].short == "easy"
 	three = msgspec.msgpack.encode({"msg": "assets", "request_id": 1, "assets": [["A", "A Corp", "NYSE"]]})
@@ -286,3 +293,27 @@ async def test_the_gateway_answers_a_screener(tmp_path):
 			assert refused.snapshots == [] and "whole market" in refused.text
 		relay._stream = None
 		await core.stop()
+
+
+async def test_alpaca_premarket_volume_for_given_symbols():
+	alpaca = StubAlpaca()
+	now = [datetime(2026, 11, 24, 13, tzinfo=UTC)]               # Tuesday 08:00 New York: in the pre-market
+	relay = MarketRelay(alpaca, publish=lambda *a: None, clock=lambda: now[0])
+	snaps, _ = await relay.get_snapshots(["S003"])
+	assert snaps[0].premarket_volume == 3.0                     # the stub's three bars, one share each
+	pm = [p for p in alpaca.bar_requests if p.timeframe == "30Min"][-1]
+	assert pm.start == datetime(2026, 11, 24, 9, tzinfo=UTC) and pm.end == now[0] - timedelta(seconds=1)   # 4:00 - now
+	asked = len(alpaca.bar_requests)
+	await relay.get_snapshots(["S003"])
+	assert len([p for p in alpaca.bar_requests[asked:] if p.timeframe == "30Min"]) == 0   # asked moments ago: kept
+	now[0] = datetime(2026, 11, 24, 16, tzinfo=UTC)              # 11:00: after the open, the whole pre-market
+	await relay.get_snapshots(["S003"])
+	pm = [p for p in alpaca.bar_requests if p.timeframe == "30Min"][-1]
+	assert pm.end == datetime(2026, 11, 24, 14, 29, 59, tzinfo=UTC)
+	asked = len(alpaca.bar_requests)
+	now[0] += timedelta(minutes=5)
+	await relay.get_snapshots(["S003"])
+	assert len([p for p in alpaca.bar_requests[asked:] if p.timeframe == "30Min"]) == 0   # final: kept for the day
+	asked = len(alpaca.bar_requests)
+	await relay.get_snapshots([])
+	assert len([p for p in alpaca.bar_requests[asked:] if p.timeframe == "30Min"]) == 0   # the whole market: not asked
