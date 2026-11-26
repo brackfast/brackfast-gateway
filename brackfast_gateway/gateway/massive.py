@@ -22,6 +22,9 @@ broker (``sim.py``): Massive has market data, no orders. It needs a Massive API 
   minute, end of day) from the grouped daily bars ``/v2/aggs/grouped/locale/us/market/stocks/{date}``: every
   ticker's day bar in one request, the last two trading days give last and previous close (``delay`` "end_of_day";
   past days kept for the gateway's run). Requests the plan's limit refuses (429) are waited for, PATIENT times.
+  The regular session's close for the extended hours' change (``SnapshotData.close``), a watchlist's symbols on a
+  plan with snapshots: ``/v3/snapshot`` (250 a request), its ``session.close`` after the session, its
+  ``session.previous_close`` before it; not during 9:30 - 16:00 New York, not on the free plan (end of day only).
 """
 from __future__ import annotations
 
@@ -290,6 +293,14 @@ class MassiveRelay:
 			else:
 				self.has_snapshots = True
 				out = [d for d in (massive_snapshot(t) for t in data.get("tickers") or []) if d is not None]
+				if symbols:                          # a watchlist: the regular close for the extended hours' change
+					try:
+						closes = await self._session_closes([d.symbol for d in out])
+					except MassiveError as exc:
+						self.log.info("Massive: no session closes (%s)", exc)
+						closes = {}
+					for d in out:
+						d.close = closes.get(d.symbol, 0.0)
 				return sorted(out, key=lambda d: d.symbol), ("realtime" if self.feed == "realtime" else "delayed")
 		days = await self._last_days(2)
 		if not days:
@@ -302,6 +313,25 @@ class MassiveRelay:
 			low=float(r.get("l") or 0), volume=float(r.get("v") or 0))
 			for r in latest if r.get("T") and (not wanted or r["T"] in wanted) and r.get("c")]
 		return sorted(out, key=lambda d: d.symbol), "end_of_day"
+
+	async def _session_closes(self, symbols: list[str]) -> dict[str, float]:
+		"""Outside the regular session (9:30 - 16:00 New York): each symbol's last regular close from the unified
+		snapshot (after the session: its ``close``, before it: its ``previous_close``); {} during the session."""
+		now = self.clock().astimezone(NEW_YORK)
+		regular = now.weekday() < 5 and dtime(9, 30) <= now.time() < dtime(16)
+		if regular or not symbols:
+			return {}
+		before = now.weekday() < 5 and now.time() < dtime(9, 30)
+		out: dict[str, float] = {}
+		for k in range(0, len(symbols), 250):
+			part = symbols[k:k + 250]
+			data = await self._get("/v3/snapshot", {"ticker.any_of": ",".join(part), "limit": "250"})
+			for r in data.get("results") or []:
+				session = r.get("session") or {}
+				close = float(session.get("previous_close" if before else "close") or 0)
+				if r.get("ticker") and close > 0:
+					out[r["ticker"]] = close
+		return out
 
 	async def _last_days(self, n: int) -> list[tuple[date, list[dict]]]:
 		"""The newest ``n`` trading days' grouped day bars, newest first (weekends not asked, holidays found empty;

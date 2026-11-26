@@ -250,10 +250,13 @@ class Bars(Message, tag="bars"):
 
 
 class AssetData(msgspec.Struct, array_like=True, gc=False):
-	"""One asset as an array [symbol, name, exchange]."""
+	"""One asset as an array [symbol, name, exchange, short]. ``short``: whether it can be sold short, "easy" (easy to
+	borrow), "hard" (shortable, hard to borrow), "no", "" not known (the source does not say; optional: an older
+	gateway's array has three elements, an older client ignores the fourth)."""
 	symbol: str
 	name: str = ""
 	exchange: str = ""
+	short: str = ""
 
 
 class Assets(Message, tag="assets"):
@@ -264,8 +267,11 @@ class Assets(Message, tag="assets"):
 
 
 class SnapshotData(msgspec.Struct, array_like=True, gc=False):
-	"""One symbol's day as an array [symbol, ts, last, prev_close, open, high, low, volume]; ts: the time of ``last``
-	(a trade, or the day bar's start for end-of-day numbers). 0.0: not known."""
+	"""One symbol's day as an array [symbol, ts, last, prev_close, open, high, low, volume, close]; ts: the time of
+	``last`` (a trade, or the day bar's start for end-of-day numbers). 0.0: not known. ``close``: outside the regular
+	session, its last close (the 16:00 one, a half day's earlier) that the extended hours' change is measured
+	against (pre-market: the previous session's, after hours: today's); 0.0 during the session, or where the source
+	does not know it (an older gateway's array has no ninth element)."""
 	symbol: str
 	ts: datetime
 	last: float
@@ -274,6 +280,7 @@ class SnapshotData(msgspec.Struct, array_like=True, gc=False):
 	high: float
 	low: float
 	volume: float
+	close: float = 0.0
 
 
 class Snapshots(Message, tag="snapshots"):

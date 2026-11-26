@@ -9,14 +9,18 @@ too short a range) until Alpaca's bar replaced it.
 Quotes are sent at most every ``quote_interval`` seconds per symbol (the newest one).
 History comes through the bar cache when there is one (``barcache.py``): Alpaca is asked only for what is missing.
 A screener's data (GetAssets, GetSnapshots): Alpaca's active US equities that trade (kept ASSETS_KEEP), and its
-snapshots, SNAPSHOT_CHUNK symbols a request (the whole market: every asset's).
+snapshots, SNAPSHOT_CHUNK symbols a request (the whole market: every asset's). Outside the regular session each
+snapshot gets that session's last close (``SnapshotData.close``, the extended hours' change is measured against
+it): Alpaca's docs do not say whether a daily bar is the regular session's, so it is the close of the last minute
+bar up to the session's end as Alpaca's calendar has it (16:00, a half day's 13:00); kept per session.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time as dtime, timedelta, timezone
 from typing import Any, Callable
+from zoneinfo import ZoneInfo
 
 from ..alpaca import (
 	Bar as AlpacaBar, BarsParams, GetAssetsParams, Quote as AlpacaQuote, Snapshot, Trade, TradeData, TradesParams, UpdatedBar,
@@ -40,6 +44,8 @@ MAX_BARS = 50_000
 SNAPSHOT_CHUNK = 200             # symbols per snapshot request (they go into the URL)
 SNAPSHOT_REQUESTS = 4            # snapshot requests at a time
 ASSETS_KEEP = timedelta(hours=12)    # the list of assets is asked again after this
+NEW_YORK = ZoneInfo("America/New_York")
+CLOSE_LOOKBACK = timedelta(minutes=30)   # a symbol's regular close: its last minute bar this long before the end at most
 WIDE = 0.01                      # latest_quote: a spread above 1 % of the price is no market
 
 
@@ -97,6 +103,14 @@ def _minute(ts: datetime) -> datetime:
 	return ts.replace(second=0, microsecond=0)
 
 
+def short_state(asset) -> str:
+	"""AssetData.short from Alpaca's asset: "easy" (shortable and easy to borrow: what Alpaca shorts), "hard"
+	(shortable, hard to borrow), "no"."""
+	if not asset.shortable:
+		return "no"
+	return "easy" if asset.easy_to_borrow else "hard"
+
+
 def snapshot_data(symbol: str, snap: Snapshot) -> SnapshotData | None:
 	"""Alpaca's snapshot as the protocol's: last = the latest trade (else the day's close); None: no price."""
 	day, prev, trade = snap.daily_bar, snap.prev_daily_bar, snap.latest_trade
@@ -137,6 +151,8 @@ class MarketRelay:
 		self._quotes: dict[str, AlpacaQuote] = {}     # newest quote not sent yet
 		self._names: dict[str, str] = {}              # symbol -> the asset's name (Bars.name), asked once
 		self._assets: tuple[datetime, list[AssetData]] | None = None     # GetAssets: (when asked, the list)
+		self._calendar: tuple[date, list[tuple[datetime, datetime]]] | None = None   # (asked on, sessions' open / close)
+		self._closes: dict[datetime, dict[str, float]] = {}     # a session's end -> its symbols' regular closes
 		self._started = False
 		self._flusher: asyncio.Task | None = None
 		stocks = alpaca.stocks
@@ -237,7 +253,7 @@ class MarketRelay:
 		if self._assets is not None and now - self._assets[0] < ASSETS_KEEP:
 			return self._assets[1]
 		rows = await self.alpaca.trading.get_assets(GetAssetsParams(status="active", asset_class="us_equity"))
-		assets = sorted((AssetData(symbol=a.symbol, name=a.name or "", exchange=a.exchange or "") for a in rows
+		assets = sorted((AssetData(symbol=a.symbol, name=a.name or "", exchange=a.exchange or "", short=short_state(a)) for a in rows
 			if a.tradable and (a.exchange or "") != "OTC"), key=lambda a: a.symbol)
 		for a in assets:
 			self._names.setdefault(a.symbol, a.name)
@@ -262,7 +278,57 @@ class MarketRelay:
 				data = snapshot_data(symbol, snap) if snap is not None else None
 				if data is not None:
 					out.append(data)
+		try:
+			closes = await self.regular_closes([d.symbol for d in out])
+		except Exception as exc:                     # the change of the day stays; only the extended hours' is missing
+			self.log.info("regular closes: %s", exc)
+			closes = {}
+		for d in out:
+			d.close = closes.get(d.symbol, 0.0)
 		return out, ("delayed" if self.feed == "delayed_sip" else "realtime")
+
+	async def last_session_end(self) -> datetime | None:
+		"""Outside the regular session: when the last one ended (Alpaca's calendar: half days end earlier); None:
+		in a session now, or no session in the last ten days."""
+		now = self.clock()
+		today = now.astimezone(NEW_YORK).date()
+		if self._calendar is None or self._calendar[0] != today:
+			days = await self.alpaca.trading.get_calendar(today - timedelta(days=10), today)
+			sessions = []
+			for d in days:
+				day = d.date if isinstance(d.date, date) else date.fromisoformat(str(d.date))
+				opens = datetime.combine(day, dtime.fromisoformat(d.open), NEW_YORK).astimezone(timezone.utc)
+				ends = datetime.combine(day, dtime.fromisoformat(d.close), NEW_YORK).astimezone(timezone.utc)
+				sessions.append((opens, ends))
+			self._calendar = (today, sorted(sessions))
+		for opens, ends in reversed(self._calendar[1]):
+			if opens <= now < ends:
+				return None
+			if ends <= now:
+				return ends
+		return None
+
+	async def regular_closes(self, symbols: list[str]) -> dict[str, float]:
+		"""Outside the regular session: each symbol's close at the last session's end (its last minute bar within
+		CLOSE_LOOKBACK before it); {} during a session. Kept per session: asked once per symbol."""
+		end = await self.last_session_end()
+		if end is None or not symbols:
+			return {}
+		known = self._closes.setdefault(end, {})
+		for old in [e for e in self._closes if e != end]:
+			del self._closes[old]
+		missing = [s for s in symbols if s not in known]
+		for k in range(0, len(missing), SNAPSHOT_CHUNK):
+			part = missing[k:k + SNAPSHOT_CHUNK]
+			params = BarsParams(symbols=part, timeframe="1Min", start=end - CLOSE_LOOKBACK, end=end - timedelta(seconds=1),
+				limit=10_000)
+			async for page in self.alpaca.data.iter_bars(params):
+				for symbol, bars in (page.data or {}).items():
+					for b in bars:                       # oldest first: the last one is the close
+						known[symbol] = b.close
+			for symbol in part:
+				known.setdefault(symbol, 0.0)            # no trade in the last minutes: not known
+		return {s: known[s] for s in symbols if known.get(s)}
 
 	async def check(self) -> None:
 		"""The keys work (raises otherwise): asked when no account at Alpaca is used, which would show it."""

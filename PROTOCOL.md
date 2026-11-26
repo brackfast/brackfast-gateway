@@ -70,8 +70,8 @@ Timeframes: `1m` `2m` `5m` `15m` `30m` `1h` `1D` `1W` `1M`.
 | `fill` | `order_id`, `symbol`, `side`, `qty` (this fill), `price`, `ts`, `role` |
 | `reply` | `command`, `id`, `ok`, `text` |
 | `bars` | `request_id`, `symbol`, `timeframe`, `bars` (oldest first; each one an array `[ts, open, high, low, close, volume]`, `ts` = the bar's start), `text` (error), `name` (the instrument's name, e.g. `Apple Inc. Common Stock`; optional, "" when unknown) |
-| `assets` | `request_id`, `assets` (by symbol; each one an array `[symbol, name, exchange]`), `text` (error) |
-| `snapshots` | `request_id`, `snapshots` (by symbol; each one an array `[symbol, ts, last, prev_close, open, high, low, volume]`, `ts` = the time of `last`, 0.0 = not known; symbols the source does not know are left out), `delay` (how old the numbers are: `realtime` / `delayed` (15 minutes) / `end_of_day`), `text` (error) |
+| `assets` | `request_id`, `assets` (by symbol; each one an array `[symbol, name, exchange, short]`, `short` = whether it can be sold short: "easy" (easy to borrow), "hard" (hard to borrow), "no", "" not known (Massive, Yahoo; optional: older gateways send 3 elements)), `text` (error) |
+| `snapshots` | `request_id`, `snapshots` (by symbol; each one an array `[symbol, ts, last, prev_close, open, high, low, volume, close]`, `ts` = the time of `last`, 0.0 = not known; `close` = outside the regular session its last close (pre-market the previous session's, after hours today's; a half day's earlier), the extended hours' change is measured against it, 0.0 during the session or where the source does not know it (optional: older gateways send 8 elements); symbols the source does not know are left out), `delay` (how old the numbers are: `realtime` / `delayed` (15 minutes) / `end_of_day`), `text` (error) |
 | `bar` | `symbol`, `ts`, `open`, `high`, `low`, `close`, `volume`, `complete` |
 | `quote` | `symbol`, `ts`, `bid`, `bid_size`, `ask`, `ask_size` |
 | `event` | `ts`, `level` (`info` / `warning` / `error`), `text`, `client`: log lines for the user |

@@ -7,7 +7,7 @@ import aiohttp
 import msgspec
 from aiohttp import web
 
-from brackfast_gateway.alpaca import Asset, Snapshot
+from brackfast_gateway.alpaca import Asset, BarsPage, CalendarDay, Snapshot
 from brackfast_gateway.gateway.core import GatewayCore
 from brackfast_gateway.gateway.market import MarketRelay, snapshot_data
 from brackfast_gateway.gateway.massive import massive_snapshot
@@ -41,6 +41,14 @@ class ScreenerMassive(FakeMassive):
 		self.app.router.add_get("/v3/reference/tickers", self.tickers)
 		self.app.router.add_get("/v2/aggs/grouped/locale/us/market/stocks/{day}", self.grouped)
 		self.app.router.add_get("/v2/snapshot/locale/us/markets/stocks/tickers", self.market)
+		self.app.router.add_get("/v3/snapshot", self.unified)
+
+	async def unified(self, request):
+		"""The unified snapshot's session: today's close 2.0, the previous one 1.5 (a paid plan)."""
+		self.authorized(request)
+		wanted = (request.query.get("ticker.any_of") or "").split(",")
+		return web.json_response({"status": "OK", "results": [{"ticker": s, "session": {"close": 2.0, "previous_close": 1.5,
+			"change_percent": 33.3}} for s in wanted if s]})
 
 	async def tickers(self, request):
 		self.authorized(request)
@@ -125,6 +133,28 @@ async def test_massive_plan_with_snapshots():
 		assert not any("grouped" in p for p in fake.requests)
 		await relay.stop()
 	assert massive_snapshot({"ticker": "X", "day": {"c": 0}}) is None             # no price at all
+
+
+async def test_massive_regular_close_outside_the_session():
+	async with ScreenerMassive(plan_snapshots=True) as fake:
+		relay, _ = relay_on(fake)
+		snaps, _ = await relay.get_snapshots(["AAA"])
+		assert snaps[0].close == 0.0 and "/v3/snapshot" not in fake.requests       # 13:00 New York: in the session
+		relay.clock = lambda: datetime(2026, 11, 24, 22, tzinfo=UTC)                 # 17:00: after hours, today's close
+		snaps, _ = await relay.get_snapshots(["AAA"])
+		assert snaps[0].close == 2.0
+		relay.clock = lambda: datetime(2026, 11, 24, 13, tzinfo=UTC)                 # 08:00: pre-market, the one before
+		snaps, _ = await relay.get_snapshots(["AAA"])
+		assert snaps[0].close == 1.5
+		snaps, _ = await relay.get_snapshots([])                                     # the whole market: none (250 a request)
+		assert all(s.close == 0.0 for s in snaps)
+		await relay.stop()
+	async with ScreenerMassive() as fake:                                            # the free plan: end of day, none
+		relay, _ = relay_on(fake)
+		relay.clock = lambda: datetime(2026, 11, 24, 22, tzinfo=UTC)
+		snaps, _ = await relay.get_snapshots(["AAA"])
+		assert snaps[0].close == 0.0 and "/v3/snapshot" not in fake.requests
+		await relay.stop()
 	assert massive_snapshot({"ticker": "X", "min": {"c": 4.0}, "day": {"c": 3.9}}).last == 4.0
 
 
@@ -150,9 +180,14 @@ class StubAlpaca:
 		outer = self
 
 		class Trading:
+			async def get_calendar(self, start, end):
+				# Monday 23rd a whole day, Wednesday 25th a half day (13:00)
+				return [msgspec.convert({"date": d, "open": "09:30", "close": c}, CalendarDay)
+					for d, c in (("2026-11-23", "16:00"), ("2026-11-24", "16:00"), ("2026-11-25", "13:00"))]
+
 			async def get_assets(self, params):
 				rows = [{"id": str(k), "symbol": f"S{k:03d}", "class": "us_equity", "exchange": "NASDAQ", "name": f"S{k}",
-					"tradable": k % 10 != 0} for k in range(450)] + [{"id": "otc", "symbol": "OTCX", "class": "us_equity",
+					"tradable": k % 10 != 0, "shortable": k % 3 != 0, "easy_to_borrow": k % 3 == 1} for k in range(450)] + [{"id": "otc", "symbol": "OTCX", "class": "us_equity",
 					"exchange": "OTC", "tradable": True}]
 				return msgspec.convert(rows, list[Asset])
 
@@ -165,6 +200,17 @@ class StubAlpaca:
 					for s in symbols if s != "S001"}
 				return msgspec.convert(body, dict[str, Snapshot])
 
+			def iter_bars(self, params):
+				outer.bar_requests.append(params)
+
+				async def pages():
+					end = params.end + timedelta(seconds=1)
+					bars = {s: [{"t": (end - timedelta(minutes=m)).isoformat(), "o": 1, "h": 1, "l": 1, "c": 10.0 - m,
+						"v": 1} for m in (3, 2, 1)] for s in params.symbols if s != "S002"}       # S002: no trades then
+					yield msgspec.convert({"bars": bars}, BarsPage)
+				return pages()
+
+		self.bar_requests: list = []
 		self.trading, self.data = Trading(), Data()
 
 
@@ -173,12 +219,33 @@ async def test_alpaca_assets_and_snapshots_in_chunks():
 	relay = MarketRelay(alpaca, publish=lambda *a: None, clock=lambda: NOW)
 	assets = await relay.get_assets()
 	assert len(assets) == 405 and "OTCX" not in {a.symbol for a in assets}      # tradable only, not OTC
+	by = {a.symbol: a.short for a in assets}
+	assert (by["S001"], by["S002"], by["S003"]) == ("easy", "hard", "no")      # shortable: easy / hard to borrow, or not
 	snaps, delay = await relay.get_snapshots([])
 	assert delay == "realtime" and [len(c) for c in alpaca.chunks] == [200, 200, 5]
 	assert len(snaps) == 404                                                     # S001 has no snapshot
 	s = snaps[0]
 	assert (s.symbol, s.last, s.prev_close, s.open, s.volume) == ("S002", 5.0, 4.5, 4.0, 9000.0)
 	assert snapshot_data("X", msgspec.convert({}, Snapshot)) is None
+	assert all(s.close == 0.0 for s in snaps)                   # NOW: Tuesday 13:00 New York, in the session
+
+
+async def test_alpaca_regular_close_from_the_calendar():
+	alpaca = StubAlpaca()
+	now = [datetime(2026, 11, 25, 20, tzinfo=UTC)]               # Wednesday 15:00 New York: after the half day's 13:00
+	relay = MarketRelay(alpaca, publish=lambda *a: None, clock=lambda: now[0])
+	assert await relay.last_session_end() == datetime(2026, 11, 25, 18, tzinfo=UTC)
+	snaps, _ = await relay.get_snapshots(["S003", "S002"])
+	by = {s.symbol: s for s in snaps}
+	assert by["S003"].close == 9.0 and by["S002"].close == 0.0   # the last minute bar's close; no trades: not known
+	assert alpaca.bar_requests[-1].end == datetime(2026, 11, 25, 17, 59, 59, tzinfo=UTC)
+	asked = len(alpaca.bar_requests)
+	await relay.get_snapshots(["S003"])
+	assert len(alpaca.bar_requests) == asked                     # kept for the session
+	now[0] = datetime(2026, 11, 24, 15, tzinfo=UTC)              # Tuesday 10:00: in the session, none
+	assert await relay.last_session_end() is None
+	now[0] = datetime(2026, 11, 24, 13, tzinfo=UTC)              # Tuesday 08:00: Monday's 16:00
+	assert await relay.last_session_end() == datetime(2026, 11, 23, 21, tzinfo=UTC)
 
 
 def test_messages_round_trip():
@@ -187,6 +254,9 @@ def test_messages_round_trip():
 		low=0.5, volume=10)], delay="end_of_day")
 	assert decode_gateway(encode(snaps)) == snaps
 	assert decode_gateway(encode(Assets(request_id=1, assets=[AssetData(symbol="A", name="A Corp")]))).assets[0].name == "A Corp"
+	assert decode_gateway(encode(Assets(request_id=1, assets=[AssetData("A", "A Corp", "NYSE", "easy")]))).assets[0].short == "easy"
+	three = msgspec.msgpack.encode({"msg": "assets", "request_id": 1, "assets": [["A", "A Corp", "NYSE"]]})
+	assert decode_gateway(three).assets[0].short == ""                          # an older gateway's asset: not known
 	assert decode_client(encode(GetSnapshots(request_id=2))).symbols == []
 	old = msgspec.msgpack.encode({"msg": "welcome", "protocol": 3, "gateway": "g", "broker": "b", "environment": "paper",
 		"account": "x"})

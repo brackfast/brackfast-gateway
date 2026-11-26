@@ -10,7 +10,10 @@ What each version brings, for users. The build writes the section of the version
   of symbols, and many symbols' numbers of the day at once (last, previous close, open, high, low, volume).
   Alpaca: real-time (or 15 minutes delayed with `delayed_sip`). Massive on every plan: with snapshots (Starter
   and more) as the plan delivers them, on the free plan the last trading day's end-of-day numbers (the whole
-  market in one request). Yahoo Finance: the numbers for given symbols. Older clients are not affected.
+  market in one request). Yahoo Finance: the numbers for given symbols. Outside the regular session also the
+  session's last close, for the change in extended hours (Alpaca from its market calendar, Massive with a paid
+  plan). With Alpaca the list of symbols also says whether each one can be sold short (easy or hard to borrow).
+  Older clients are not affected.
 - **Massive as the data source** (formerly Polygon.io): market data with a Massive API key, put into
   config.cfg under `[massive]`. Use it with "Use Massive" in the login dialog, Settings "Data source", or
   `--massive`. History as far back as the plan reaches, and live bars, 15 minutes delayed or real time (with
