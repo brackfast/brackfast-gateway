@@ -52,7 +52,7 @@ LOGO_BACKGROUND = imgui.ImVec4(0x0C / 255, 0x0E / 255, 0x15 / 255, 1.0)   # the 
 LOGO_BLUE = imgui.ImVec4(0x3B / 255, 0x6E / 255, 0xF5 / 255, 1.0)
 LOGO_GREEN = imgui.ImVec4(0x22 / 255, 0xAB / 255, 0x94 / 255, 1.0)
 
-log = logging.getLogger("brackfastgw.window")
+log = logging.getLogger("brackfast_gateway.window")
 _glfw_lib: Any = None
 
 

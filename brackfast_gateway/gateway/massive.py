@@ -156,7 +156,7 @@ class MassiveRelay:
 		self.complete_delay = complete_delay
 		self.rest_url = rest_url.rstrip("/")
 		self.stream_url = stream_url or STREAMS[self.feed]
-		self.log = log or logging.getLogger("brackfastgw.massive")
+		self.log = log or logging.getLogger("brackfast_gateway.massive")
 		self.clock = clock
 		self.connected = False
 		self._session: aiohttp.ClientSession | None = None

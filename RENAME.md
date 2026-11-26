@@ -131,3 +131,9 @@ package says what it is next to `yahoo.py` and later sources. Recommended, in th
 6. Check: tests in all three; the built gateway starts with old settings in `%APPDATA%\alpacagw` and takes them over;
    Brackfast with old settings connects; an old gateway's update check finds the bridge release (test index via
    the update URL override).
+
+## The package: brackfastgw -> brackfast_gateway (2026-11-26)
+
+As the other programs' packages (`brackfast_orders`, `brackfast_charts`): the import package is `brackfast_gateway`,
+the distribution `brackfast-gateway` (the command unchanged). What users see stays: the settings folder
+`%APPDATA%\brackfastgw`, the log `brackfastgw.log`, the messages' `brackfastgw:`, the Welcome's `gateway` field.

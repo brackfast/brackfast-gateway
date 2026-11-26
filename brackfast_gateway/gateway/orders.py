@@ -82,10 +82,10 @@ def _is_final(order: Order) -> bool:
 class OrderTracker:
 	def __init__(self, trading: Any, *, on_order: Callable[[Order], None], on_fill: Callable[[Order, Fill], None],
 			log: logging.Logger | None = None, adopt_grace: float = 2.0) -> None:
-		self.trading = trading                    # brackfastgw.alpaca.TradingClient (or a fake in tests)
+		self.trading = trading                    # brackfast_gateway.alpaca.TradingClient (or a fake in tests)
 		self.on_order = on_order
 		self.on_fill = on_fill
-		self.log = log or logging.getLogger("brackfastgw.tracker")
+		self.log = log or logging.getLogger("brackfast_gateway.tracker")
 		self.adopt_grace = adopt_grace
 		self.orders: dict[str, Order] = {}        # gateway id -> Order
 		self._by_broker: dict[str, Order] = {}    # current Alpaca id -> Order

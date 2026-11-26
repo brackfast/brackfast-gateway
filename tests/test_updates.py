@@ -1,7 +1,7 @@
 """Check for updates: the newest gateway in the website's download index against the running one."""
 import json
 
-from brackfastgw.gateway import updates
+from brackfast_gateway.gateway import updates
 
 NAMES = ["brackfast-0.9.0-20261201-windows.zip", "brackfast-gateway-0.1.0-20261116-windows-x86_64.zip",
 	"brackfast-gateway-0.2.0-20261201-windows-x86_64.zip", "brackfast-gateway-0.2.1-20261205-linux-x86_64.tar.xz",

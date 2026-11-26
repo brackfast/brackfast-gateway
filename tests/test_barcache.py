@@ -4,9 +4,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from brackfastgw.gateway.barcache import SETTLE, BarCache
-from brackfastgw.gateway.core import GatewayCore
-from brackfastgw.protocol import BarData, Bars, GetBars, Hello, PROTOCOL_VERSION
+from brackfast_gateway.gateway.barcache import SETTLE, BarCache
+from brackfast_gateway.gateway.core import GatewayCore
+from brackfast_gateway.protocol import BarData, Bars, GetBars, Hello, PROTOCOL_VERSION
 
 from fake_broker import FakeAlpaca
 

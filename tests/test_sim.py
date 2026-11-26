@@ -5,11 +5,11 @@ from datetime import datetime, timezone
 import aiohttp
 import pytest
 
-from brackfastgw.alpaca import Quote as AlpacaQuote
-from brackfastgw.alpaca.models.market import QuoteData, TradeData
-from brackfastgw.gateway.core import GatewayCore
-from brackfastgw.gateway.sim import SimBroker, Simulation, day_end
-from brackfastgw.protocol import (
+from brackfast_gateway.alpaca import Quote as AlpacaQuote
+from brackfast_gateway.alpaca.models.market import QuoteData, TradeData
+from brackfast_gateway.gateway.core import GatewayCore
+from brackfast_gateway.gateway.sim import SimBroker, Simulation, day_end
+from brackfast_gateway.protocol import (
 	PROTOCOL_VERSION, Account, CancelOrder, ClosePosition, Fill, FlattenAll, Hello, Order, Position, Quote, Reply,
 	SubmitBracket, SubmitOco, Welcome,
 )

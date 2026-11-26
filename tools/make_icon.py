@@ -2,7 +2,7 @@
 
 	uv run --no-project --with pillow tools/make_icon.py
 
--> assets/brackfastgw.ico (for an exe), assets/logo-256.png, and brackfastgw/gateway/icon_data.py: the window icon's
+-> assets/brackfastgw.ico (for an exe), assets/logo-256.png, and brackfast_gateway/gateway/icon_data.py: the window icon's
 pixels (RGBA, zlib + base64), so the running program needs neither an image file nor Pillow.
 Drawn 4x larger, then scaled down (smooth edges). Run again after changing the logo.
 """
@@ -52,8 +52,8 @@ def main() -> None:
 		lines += [f'\t\t"{c}"' for c in chunks]
 		lines.append("\t)),")
 	lines.append("]")
-	(ROOT / "brackfastgw" / "gateway" / "icon_data.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
-	print("assets/brackfastgw.ico, assets/logo-256.png, brackfastgw/gateway/icon_data.py")
+	(ROOT / "brackfast_gateway" / "gateway" / "icon_data.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
+	print("assets/brackfastgw.ico, assets/logo-256.png, brackfast_gateway/gateway/icon_data.py")
 
 
 if __name__ == "__main__":

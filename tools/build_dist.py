@@ -9,13 +9,13 @@
 with one folder brackfast-gateway/:
 
 	brackfast-gateway.cmd / brackfast-gateway   the launcher (double-click)
-	brackfastgw/                           the gateway, as Python source
+	brackfast_gateway/                           the gateway, as Python source
 	python/                                a standalone Python (python-build-standalone, as uv's) with the
 	                                       dependencies in its site-packages (versions from uv.lock)
 	LICENSE, README.txt                    README.txt: USER-README.md (for users; README.md and
 	                                       PROTOCOL.md are for developers and stay out)
 	THIRD-PARTY-LICENSES.txt               the notices and license texts of what it ships with
-	                                       (brackfastgw/gateway/about.py: python -m brackfastgw.gateway.about)
+	                                       (brackfast_gateway/gateway/about.py: python -m brackfast_gateway.gateway.about)
 
 No compiled program: the gateway stays readable Python. Both archives are built on any system: the Python comes
 from its release archive (checked against its SHA-256), the wheels through uv for the target platform
@@ -76,26 +76,26 @@ DOCS = ("LICENSE",)                  # README.md, PROTOCOL.md: for developers, n
 WINDOWS_LAUNCHER = """@echo off
 rem Starts the Brackfast Gateway with the Python in this folder; pythonw: no console window stays open.
 cd /d "%~dp0"
-start "" "%~dp0python\\pythonw.exe" -E -s -m brackfastgw %*
+start "" "%~dp0python\\pythonw.exe" -E -s -m brackfast_gateway %*
 """
 LINUX_LAUNCHER = """#!/bin/sh
 # Starts the Brackfast Gateway with the Python in this folder.
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
-exec ./python/bin/python3 -E -s -m brackfastgw "$@"
+exec ./python/bin/python3 -E -s -m brackfast_gateway "$@"
 """
 _version: str | None = None
 
 
 def version() -> str:
 	"""The gateway's version from git: the latest tag vX.Y.Z, X.Y.(Z+1).devN+g<commit> for commits after it (and
-	.d<date> with uncommitted changes). Reinstalling brackfastgw rewrites brackfastgw/_version.py from git (hatch-vcs,
+	.d<date> with uncommitted changes). Reinstalling brackfast-gateway rewrites brackfast_gateway/_version.py from git (hatch-vcs,
 	pyproject.toml); the build ships that file with the source."""
 	global _version
 	if _version is None:
-		if subprocess.run(["uv", "sync", "--frozen", "--inexact", "--project", str(ROOT), "--reinstall-package", "brackfastgw"],
+		if subprocess.run(["uv", "sync", "--frozen", "--inexact", "--project", str(ROOT), "--reinstall-package", "brackfast-gateway"],
 				stdout=subprocess.DEVNULL).returncode:
 			sys.exit("uv sync failed")
-		text = (ROOT / "brackfastgw" / "_version.py").read_text(encoding="utf-8")
+		text = (ROOT / "brackfast_gateway" / "_version.py").read_text(encoding="utf-8")
 		_version = re.search(r"^__version__ = version = '([^']+)'", text, re.M).group(1)
 		if not is_release(_version):
 			print(f"warning: {_version} is not a release: tag the commit (git tag -a vX.Y.Z) and commit all changes")
@@ -249,7 +249,7 @@ def build(system: str, as_dir: bool, bridge: bool = False) -> Path:
 		packages = Path(tmp) / "site-packages"
 		install_packages(target, packages)
 		writer.tree(packages, target["site_packages"])
-	writer.tree(ROOT / "brackfastgw", "brackfastgw")
+	writer.tree(ROOT / "brackfast_gateway", "brackfast_gateway")
 	for doc in DOCS:
 		writer.file(doc, (ROOT / doc).read_bytes())
 	if system == "windows":
@@ -260,7 +260,7 @@ def build(system: str, as_dir: bool, bridge: bool = False) -> Path:
 	writer.file("README.txt", (text.replace("\n", "\r\n") if system == "windows" else text).encode())
 	# the third-party notices and license texts (Dear ImGui, GLFW and the fonts have no files of their own in
 	# site-packages); the About tab opens this file
-	licenses = subprocess.run(["uv", "run", "--no-sync", "--project", str(ROOT), "python", "-m", "brackfastgw.gateway.about"],
+	licenses = subprocess.run(["uv", "run", "--no-sync", "--project", str(ROOT), "python", "-m", "brackfast_gateway.gateway.about"],
 		cwd=ROOT, capture_output=True, check=True).stdout.decode("utf-8")
 	licenses = licenses.replace("\r\n", "\n")          # stdout on Windows has \r\n already: once, not \r\r\n
 	writer.file("THIRD-PARTY-LICENSES.txt", (licenses.replace("\n", "\r\n") if system == "windows" else licenses).encode())

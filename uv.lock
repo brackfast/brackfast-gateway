@@ -156,7 +156,7 @@ wheels = [
 ]
 
 [[package]]
-name = "brackfastgw"
+name = "brackfast-gateway"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },

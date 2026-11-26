@@ -115,7 +115,7 @@ class GatewayCore:
 		self.port = port
 		self.refresh = refresh
 		self.order_poll = order_poll
-		self.log = log or logging.getLogger("brackfastgw.gateway")
+		self.log = log or logging.getLogger("brackfast_gateway.gateway")
 		self.status = Status(state="starting")
 		self.account: Account | None = None
 		self.rest_ok = False                     # the last account / positions request worked

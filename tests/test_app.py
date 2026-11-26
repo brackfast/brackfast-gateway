@@ -1,5 +1,5 @@
 """Starting the gateway: the account file (config.cfg or --config FILE)."""
-from brackfastgw.gateway import app
+from brackfast_gateway.gateway import app
 
 
 def test_config_file_given_must_exist(tmp_path, capsys):
@@ -26,8 +26,8 @@ def test_config_file_name_found_in_the_gateways_folder(tmp_path, monkeypatch, ca
 def test_log_has_no_key_secret_or_account(tmp_path):
 	"""The key pair and the account number are taken out of every log line (the log is passed on)."""
 	import logging
-	from brackfastgw.alpaca import Credentials
-	from brackfastgw.gateway import redact
+	from brackfast_gateway.alpaca import Credentials
+	from brackfast_gateway.gateway import redact
 	assert "PKSECRETKEYID123" not in repr(Credentials("PKSECRETKEYID123", "s3cr3t-v4lu3-x"))
 	lines = []
 	handler = logging.Handler()
@@ -47,7 +47,7 @@ def test_log_has_no_key_secret_or_account(tmp_path):
 def test_third_party_licenses_have_the_texts():
 	"""THIRD-PARTY-LICENSES.txt (the build writes it, the About tab opens it): Dear ImGui and GLFW have no files of
 	their own in site-packages, so their texts must be in it; the packages' come from their metadata."""
-	from brackfastgw.gateway import about
+	from brackfast_gateway.gateway import about
 	text = about.third_party_text()
 	for needed in ("Omar Cornut", "Camilla Löwy", "Permission is hereby granted", "aiohttp", "msgspec", "Pascal Thomet"):
 		assert needed in text, needed
@@ -58,7 +58,7 @@ def test_settings_across_versions(tmp_path):
 	"""A newer gateway's settings file read by this one: what it does not know is kept, a value that does not fit
 	costs only that setting, saving one environment keeps the other (before: one bad value reset both)."""
 	import msgspec
-	from brackfastgw.gateway import settings
+	from brackfast_gateway.gateway import settings
 	file = tmp_path / "settings.json"
 	file.write_bytes(msgspec.json.encode({
 		"paper": {"port": 4200, "quote_interval_ms": "fast", "future_option": [1, 2], "local_only": False},
@@ -78,7 +78,7 @@ def test_settings_across_versions(tmp_path):
 
 def test_old_folder_taken_over_once(tmp_path):
 	"""The Alpaca Gateway's settings folder: its files copied, the bar cache moved; only while ours does not exist."""
-	from brackfastgw.gateway import settings
+	from brackfast_gateway.gateway import settings
 	old = tmp_path / "alpacagw"
 	(old / "bar-cache").mkdir(parents=True)
 	(old / "settings.json").write_text('{"paper": {"port": 4111}}', encoding="utf-8")

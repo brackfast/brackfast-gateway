@@ -11,7 +11,7 @@ import logging
 import sys
 from datetime import datetime, timedelta, timezone
 
-from brackfastgw.alpaca import (
+from brackfast_gateway.alpaca import (
 	Alpaca, Bar, BarsParams, GetOrdersParams, QueryOrderStatus, Quote, StreamReady, TradeUpdate, Trade,
 )
 

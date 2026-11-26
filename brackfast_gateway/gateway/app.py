@@ -148,7 +148,7 @@ class Launcher:
 				asyncio.run(core.run())
 			except BaseException as exc:
 				self.error = exc
-				logging.getLogger("brackfastgw").error("gateway stopped: %s", exc)
+				logging.getLogger("brackfast_gateway").error("gateway stopped: %s", exc)
 
 		self.thread = threading.Thread(target=serve, name="gateway", daemon=True)
 		self.thread.start()
@@ -183,7 +183,7 @@ def make_core(config: AlpacaConfig, host: str | None, port: int | None, simulate
 	given on the command line. ``simulate`` (or the setting): a simulated account, kept next to the settings.
 	``source`` (or the setting) "yahoo": Yahoo Finance's data instead of Alpaca's, no keys, the account simulated;
 	"massive": Massive's data with ``massive_key`` (none: the start fails, saying where it goes), the account simulated."""
-	log = logging.getLogger("brackfastgw")
+	log = logging.getLogger("brackfast_gateway")
 	settings = settings_mod.load(config.environment)
 	host = host or settings.host
 	port = port or settings.port_for(config.environment)
@@ -263,8 +263,8 @@ def main(argv: list[str] | None = None) -> int:
 	try:
 		settings_mod.take_over_old_folder()
 	except OSError as exc:                       # the defaults then; the old folder stays as it is
-		logging.getLogger("brackfastgw").warning("the Alpaca Gateway's settings not taken over: %s", exc)
-	logging.getLogger("brackfastgw").info("account file %s%s", cfg, "" if config.credentials else " (no credentials)")
+		logging.getLogger("brackfast_gateway").warning("the Alpaca Gateway's settings not taken over: %s", exc)
+	logging.getLogger("brackfast_gateway").info("account file %s%s", cfg, "" if config.credentials else " (no credentials)")
 
 	update_check = updates_mod.UpdateCheck()
 	if settings_mod.load(config.environment).check_updates:
@@ -288,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
 	try:
 		from .window import GatewayWindow
 	except ImportError:
-		print("brackfastgw: the window needs imgui-bundle (pip install brackfastgw[ui]); or use --headless", file=sys.stderr)
+		print("brackfastgw: the window needs imgui-bundle (pip install brackfast-gateway[ui]); or use --headless", file=sys.stderr)
 		return 2
 	launcher = Launcher(config, host=args.host, port=args.port, simulate=args.simulate, source=source, massive_key=key)
 	if not launcher.needs_login():
@@ -313,7 +313,7 @@ def _run_headless(core: GatewayCore) -> int:
 	except KeyboardInterrupt:
 		pass
 	except Exception as exc:
-		logging.getLogger("brackfastgw").error("gateway stopped: %s", exc)
+		logging.getLogger("brackfast_gateway").error("gateway stopped: %s", exc)
 		return 1
 	return 0
 

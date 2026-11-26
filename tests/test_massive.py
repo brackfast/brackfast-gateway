@@ -6,10 +6,10 @@ from datetime import datetime, timedelta, timezone
 import aiohttp
 from aiohttp import web
 
-from brackfastgw.gateway.core import GatewayCore
-from brackfastgw.gateway.massive import MassiveError, MassiveRelay, bars_of, bucket, snapshot_quote
-from brackfastgw.gateway.sim import Simulation
-from brackfastgw.protocol import (
+from brackfast_gateway.gateway.core import GatewayCore
+from brackfast_gateway.gateway.massive import MassiveError, MassiveRelay, bars_of, bucket, snapshot_quote
+from brackfast_gateway.gateway.sim import Simulation
+from brackfast_gateway.protocol import (
 	PROTOCOL_VERSION, Account, Bar, Bars, Fill, GetBars, Hello, Quote, Reply, SubmitBracket, Subscribe, Welcome,
 )
 
@@ -319,7 +319,7 @@ async def test_the_gateway_on_massive(tmp_path):
 
 
 def test_the_key_from_the_account_file_or_the_environment(tmp_path, monkeypatch):
-	from brackfastgw.gateway.app import TEMPLATE, massive_key
+	from brackfast_gateway.gateway.app import TEMPLATE, massive_key
 	monkeypatch.delenv("MASSIVE_API_KEY", raising=False)
 	monkeypatch.delenv("POLYGON_API_KEY", raising=False)
 	cfg = tmp_path / "config.cfg"
@@ -329,5 +329,5 @@ def test_the_key_from_the_account_file_or_the_environment(tmp_path, monkeypatch)
 	assert massive_key(cfg) == "from-the-environment"
 	cfg.write_text(TEMPLATE.replace("api_key =", "api_key = abc123def  ; mine"), encoding="utf-8")
 	assert massive_key(cfg) == "abc123def"             # the file's first
-	from brackfastgw.alpaca import load_config
+	from brackfast_gateway.alpaca import load_config
 	assert load_config(cfg, require_credentials=False).environment == "paper"   # [massive] does not disturb [alpaca]

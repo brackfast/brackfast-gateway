@@ -14,7 +14,7 @@ import time
 
 import aiohttp
 
-from brackfastgw.protocol import (
+from brackfast_gateway.protocol import (
 	PORT, PROTOCOL_VERSION, Bars, CancelOrder, GetBars, Hello, Order, Reply, ReplaceOrder, SubmitBracket,
 	Welcome, decode_gateway, encode,
 )

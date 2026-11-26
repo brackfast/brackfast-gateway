@@ -10,7 +10,7 @@ The output is `dist/brackfast-gateway-<version>-<date>-windows-x86_64.zip` and
 `brackfast-gateway/` that runs as it is, with nothing to install:
 
 - **The launcher:** `brackfast-gateway.cmd` on Windows, `brackfast-gateway` on Linux.
-- **`brackfastgw/`:** the gateway as Python source. It is not compiled.
+- **`brackfast_gateway/`:** the gateway as Python source. It is not compiled.
 - **`python/`:** a standalone Python 3.13 from python-build-standalone, the build uv uses. The
   libraries from `uv.lock` are in its site-packages.
 - **`README.txt`:** [USER-README.md](USER-README.md), the guide for users (starting, the account,
@@ -25,7 +25,7 @@ The downloads are kept in `build/cache`.
 
 The version is the git tag `vX.Y.Z`, nothing in the files holds it. Release with
 `git tag -a v0.2.0 -m "Brackfast Gateway 0.2.0"` and `git push origin main v0.2.0`, then build. When uv
-installs the gateway, hatch-vcs writes `brackfastgw/_version.py` (not in git), which `brackfastgw.__version__` reads;
+installs the gateway, hatch-vcs writes `brackfast_gateway/_version.py` (not in git), which `brackfast_gateway.__version__` reads;
 the build reinstalls it first, so the archives and the program always show the current version. A commit
 after the tag gives `X.Y.(Z+1).devN+g<commit>` (and a warning from the build), uncommitted changes add
 `.d<date>`.

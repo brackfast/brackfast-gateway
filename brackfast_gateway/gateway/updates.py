@@ -28,7 +28,7 @@ _MACHINES = {"amd64": "x86_64", "x64": "x86_64", "arm64": "aarch64"}
 SYSTEM = (f"{'windows' if sys.platform == 'win32' else sys.platform}-"
 	f"{_MACHINES.get(platform.machine().lower(), platform.machine().lower())}")
 
-log = logging.getLogger("brackfastgw.updates")
+log = logging.getLogger("brackfast_gateway.updates")
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:(a|b|rc)(\d+))?(?:\.dev(\d+))?")
 _STAGES = {"a": 0, "b": 1, "rc": 2}
 

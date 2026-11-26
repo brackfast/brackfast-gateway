@@ -3,7 +3,7 @@ software the gateway ships with (Python, Dear ImGui, GLFW, the fonts, the packag
 
 Dear ImGui, GLFW and the fonts are no Python distributions of their own: their texts are fixed here or taken from
 imgui_bundle's files. The packages' texts come from their metadata. The build writes the file next to the launcher
-(``python -m brackfastgw.gateway.about > THIRD-PARTY-LICENSES.txt``); the About tab opens it (as Brackfast's).
+(``python -m brackfast_gateway.gateway.about > THIRD-PARTY-LICENSES.txt``); the About tab opens it (as Brackfast's).
 A new dependency belongs in ``LIBRARIES``.
 """
 from __future__ import annotations

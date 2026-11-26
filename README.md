@@ -31,7 +31,7 @@ uv run brackfast-gateway --massive       # Massive's market data (formerly Polyg
 ### Simulated account
 
 With `--simulate` (or Settings, Simulation tab, "Simulated account") no order reaches Alpaca: orders stay in the gateway
-and fill from Alpaca's quotes (`brackfastgw/gateway/sim.py`). Clients see a paper account (`welcome`:
+and fill from Alpaca's quotes (`brackfast_gateway/gateway/sim.py`). Clients see a paper account (`welcome`:
 broker `simulated`, account `SIMULATED`) and use the same commands.
 
 - A buy fills at the ask, a sell at the bid; whole orders, no partial fills, no queue.
@@ -46,7 +46,7 @@ broker `simulated`, account `SIMULATED`) and use the same commands.
 ### Yahoo Finance
 
 With `--yahoo` (or Settings, Data source; or "Use Yahoo Finance" in the login dialog) the market data comes
-from Yahoo Finance instead of Alpaca (`brackfastgw/gateway/yahoo.py`). No account and no keys are needed; the
+from Yahoo Finance instead of Alpaca (`brackfast_gateway/gateway/yahoo.py`). No account and no keys are needed; the
 account is the simulated one, as Yahoo has no orders.
 
 **Unofficial:** Yahoo has no public API. The gateway uses what Yahoo's web site uses (its chart endpoint and
@@ -64,7 +64,7 @@ you is sent.
 ### Massive
 
 With `--massive` (or Settings, Data source; or "Use Massive" in the login dialog, shown when there is a key) the
-market data comes from [Massive](https://massive.com), formerly Polygon.io (`brackfastgw/gateway/massive.py`). The
+market data comes from [Massive](https://massive.com), formerly Polygon.io (`brackfast_gateway/gateway/massive.py`). The
 account is the simulated one, as Massive has no orders. The API key comes from the account file (or the
 environment variable `MASSIVE_API_KEY`); a start without one, or with one Massive refuses, fails:
 
@@ -86,7 +86,7 @@ api_key = ...
 
 ### Bar cache
 
-Historical bars are kept on disk (`brackfastgw/gateway/barcache.py`; Settings, "Keep historical bars on disk"),
+Historical bars are kept on disk (`brackfast_gateway/gateway/barcache.py`; Settings, "Keep historical bars on disk"),
 so a history request asks Alpaca only for what is missing:
 
 - One SQLite file per data source in `bar-cache/` next to the settings: `alpaca-iex.sqlite`,
@@ -131,7 +131,7 @@ and apply after a restart. `--port` and `--host` override them.
 Without local-only, any computer that reaches the port can trade the account: use it only in a
 network you trust.
 
-## brackfastgw.alpaca
+## brackfast_gateway.alpaca
 
 An asyncio client for US stocks, built on aiohttp and msgspec:
 
@@ -144,7 +144,7 @@ An asyncio client for US stocks, built on aiohttp and msgspec:
 
 ```python
 import asyncio
-from brackfastgw.alpaca import Alpaca, Bar, OrderRequest, TradeUpdate
+from brackfast_gateway.alpaca import Alpaca, Bar, OrderRequest, TradeUpdate
 
 async def main():
 	async with Alpaca("config.cfg") as alpaca:

@@ -15,7 +15,7 @@ import msgspec
 
 from ..protocol import PORT
 
-log = logging.getLogger("brackfastgw.settings")
+log = logging.getLogger("brackfast_gateway.settings")
 
 
 # data_source -> its name in the window
