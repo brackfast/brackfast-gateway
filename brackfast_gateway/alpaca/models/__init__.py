@@ -1,6 +1,6 @@
 from .base import Model, Request, dec
 from .market import (
-	BarData, BarsPage, BarsParams, LatestBars, LatestQuotes, LatestTrades, QuoteData, QuotesPage,
+	BarData, BarsPage, BarsParams, LatestBars, LatestQuotes, LatestTrades, NewsArticle, NewsPage, QuoteData, QuotesPage,
 	QuotesParams, Snapshot, TradeData, TradesPage, TradesParams,
 )
 from .stream import (

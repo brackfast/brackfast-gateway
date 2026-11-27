@@ -21,7 +21,7 @@ from .. import __version__
 from ..alpaca import Alpaca
 from ..protocol import (
 	FINAL, PROTOCOL_VERSION, Account, Assets, CancelAll, CancelOrder, ClosePosition, Event, FlattenAll, GetAssets,
-	GetBars, GetSnapshots, Hello, Message, Order, Position, ReplaceOrder, Reply, SearchSymbols, Snapshots, Status,
+	GetBars, GetNews, GetSnapshots, Hello, Message, News, Order, Position, ReplaceOrder, Reply, SearchSymbols, Snapshots, Status,
 	SubmitBracket, SubmitOco, SubmitOrder, Subscribe, Symbols, Unsubscribe, Welcome, decode_client, encode,
 )
 from ..search import AssetSearch
@@ -427,6 +427,8 @@ class GatewayCore:
 				self._spawn(self._search_symbols(cmd, client))
 			case GetSnapshots():
 				self._spawn(self._get_snapshots(cmd, client))
+			case GetNews():
+				self._spawn(self._get_news(cmd, client))
 			case Subscribe():
 				symbols = [s.upper() for s in cmd.symbols if SYMBOL_RE.match(s.upper())]
 				quotes = [s for s in symbols if cmd.quotes and s not in client.quotes]
@@ -690,6 +692,24 @@ class GatewayCore:
 			client.send(Snapshots(request_id=cmd.request_id, snapshots=[], text=str(exc)))
 			return
 		client.send(Snapshots(request_id=cmd.request_id, snapshots=snapshots, delay=delay))
+
+	async def _get_news(self, cmd: GetNews, client: Client) -> None:
+		"""The newest stories about the symbols, where the data source has news (Alpaca)."""
+		symbols = [s.upper() for s in cmd.symbols if SYMBOL_RE.match(s.upper())]
+		fetch = getattr(self.market, "get_news", None)
+		if fetch is None or "news" not in getattr(self.market, "features", ()):
+			client.send(News(request_id=cmd.request_id, text=f"{self.market.provider}: no news"))
+			return
+		if not symbols:
+			client.send(News(request_id=cmd.request_id, text="no symbols"))
+			return
+		try:
+			items = await fetch(symbols, max(1, min(cmd.limit, 50)))
+		except Exception as exc:
+			self.log.warning("news failed: %s", exc)
+			client.send(News(request_id=cmd.request_id, text=str(exc)))
+			return
+		client.send(News(request_id=cmd.request_id, items=items))
 
 	async def clear_bar_cache(self, source: str = "") -> None:
 		"""The bars kept on disk for a data source removed ("": every source). This gateway's own source keeps its

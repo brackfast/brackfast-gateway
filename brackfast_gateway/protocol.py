@@ -131,6 +131,14 @@ class GetSnapshots(Message, tag="get_snapshots"):
 	symbols: list[str] = msgspec.field(default_factory=list)
 
 
+class GetNews(Message, tag="get_news"):
+	"""The newest news about ``symbols`` (``limit`` at most, newest first), answered with ``News``. Only when
+	``Welcome.features`` has "news" (Alpaca as the data source)."""
+	request_id: int
+	symbols: list[str]
+	limit: int = 50
+
+
 class Subscribe(Message, tag="subscribe"):
 	"""Live data for symbols: ``Quote`` and / or ``Bar`` (1m, forming and complete)."""
 	symbols: list[str]
@@ -153,7 +161,8 @@ class Welcome(Message, tag="welcome"):
 	environment: str                    # "paper" | "live"
 	account: str                        # account number
 	# what this gateway can answer beyond the first protocol 3 (older gateways send none; older clients ignore it):
-	# "assets" (GetAssets), "snapshots" (GetSnapshots with symbols), "market_snapshot" (GetSnapshots without)
+	# "assets" (GetAssets), "snapshots" (GetSnapshots with symbols), "market_snapshot" (GetSnapshots without),
+	# "symbol_search" (SearchSymbols), "news" (GetNews)
 	features: list[str] = msgspec.field(default_factory=list)
 
 
@@ -316,6 +325,25 @@ class Snapshots(Message, tag="snapshots"):
 	text: str = ""                      # error text when the request failed (snapshots empty)
 
 
+class NewsItem(msgspec.Struct, kw_only=True, omit_defaults=True):
+	"""One story: ``time`` when it was published (UTC), the symbols it is about, ``summary`` (may be empty), ``url``
+	its page at the source."""
+	id: str
+	time: datetime
+	headline: str
+	source: str = ""
+	symbols: list[str] = msgspec.field(default_factory=list)
+	summary: str = ""
+	url: str = ""
+
+
+class News(Message, tag="news"):
+	"""Answer to GetNews: the stories, newest first."""
+	request_id: int
+	items: list[NewsItem] = msgspec.field(default_factory=list)
+	text: str = ""                      # error text when the request failed (items empty)
+
+
 class Bar(Message, tag="bar"):
 	"""Live 1m bar: forming (complete False, sent again as it changes) or complete."""
 	symbol: str
@@ -347,10 +375,10 @@ class Event(Message, tag="event"):
 
 ClientMessage = (
 	Hello | SubmitBracket | SubmitOco | SubmitOrder | ReplaceOrder | CancelOrder | CancelAll | ClosePosition
-	| FlattenAll | GetBars | GetAssets | SearchSymbols | GetSnapshots | Subscribe | Unsubscribe
+	| FlattenAll | GetBars | GetAssets | SearchSymbols | GetSnapshots | GetNews | Subscribe | Unsubscribe
 )
 GatewayMessage = (
-	Welcome | Status | Account | Position | Order | Fill | Reply | Bars | Assets | Symbols | Snapshots | Bar | Quote | Event
+	Welcome | Status | Account | Position | Order | Fill | Reply | Bars | Assets | Symbols | Snapshots | News | Bar | Quote | Event
 )
 
 _encoder = msgspec.msgpack.Encoder()

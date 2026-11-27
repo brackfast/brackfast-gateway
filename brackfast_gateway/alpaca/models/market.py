@@ -62,6 +62,24 @@ class Snapshot(Model, kw_only=True, rename="camel"):
 	prev_daily_bar: BarData | None = None
 
 
+class NewsArticle(Model, kw_only=True):
+	"""A story of Alpaca's news (its source: "benzinga", "fiscal.ai", ...)."""
+	id: int
+	headline: str = ""
+	author: str = ""
+	created_at: datetime
+	updated_at: datetime | None = None
+	summary: str = ""
+	url: str = ""
+	symbols: list[str] = msgspec.field(default_factory=list)
+	source: str = ""
+
+
+class NewsPage(Model, kw_only=True):
+	news: list[NewsArticle] = msgspec.field(default_factory=list)
+	next_page_token: str | None = None
+
+
 # -- responses with pages / keyed by symbol --------------------------------------
 
 class BarsPage(Model, kw_only=True):

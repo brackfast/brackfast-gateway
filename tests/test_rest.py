@@ -77,3 +77,20 @@ async def test_bars_are_merged_over_pages(fake):
 	assert seen[0]["feed"] == "iex" and seen[1]["page_token"] == "p2"
 	assert out["AAPL"][0].close == 1.5
 	await client.close()
+
+
+async def test_news_asked_newest_first(fake):
+	asked = []
+
+	async def news(request: web.Request):
+		asked.append(dict(request.query))
+		return web.json_response({"news": [{"id": 24843171, "headline": "Apple up", "author": "B", "created_at":
+			"2026-11-27T14:08:42Z", "updated_at": "2026-11-27T14:09:00Z", "summary": "", "content": "", "url": "https://x/1",
+			"images": [], "symbols": ["AAPL"], "source": "benzinga"}], "next_page_token": "abc"})
+
+	fake.app.router.add_get("/v1beta1/news", news)
+	client = _client(MarketDataClient, await fake.start())
+	found = await client.get_news(["AAPL", "MSFT"], limit=500)
+	assert asked == [{"symbols": "AAPL,MSFT", "limit": "50", "sort": "desc", "include_content": "false"}]   # 50 at most
+	assert found[0].id == 24843171 and found[0].symbols == ["AAPL"] and found[0].created_at.hour == 14
+	await client.close()

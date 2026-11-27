@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 from ..alpaca import (
 	Bar as AlpacaBar, BarsParams, GetAssetsParams, Quote as AlpacaQuote, Snapshot, Trade, TradeData, TradesParams, UpdatedBar,
 )
-from ..protocol import AssetData, Bar, BarData, Bars, GetBars, Quote, SnapshotData
+from ..protocol import AssetData, Bar, BarData, Bars, GetBars, NewsItem, Quote, SnapshotData
 from .barcache import BarCache
 
 TIMEFRAMES = {
@@ -128,7 +128,7 @@ def snapshot_data(symbol: str, snap: Snapshot) -> SnapshotData | None:
 
 class MarketRelay:
 	provider = "Alpaca"
-	features = ("assets", "snapshots", "market_snapshot")    # Welcome.features: what a screener can ask
+	features = ("assets", "snapshots", "market_snapshot", "news")    # Welcome.features: what a screener can ask
 
 	def __init__(self, alpaca: Any, *, publish: Callable[[str, str, Any], None], log: logging.Logger | None = None,
 			bar_interval: float = 0.25, quote_interval: float = 0.1, fill_delay: float = FILL_DELAY,
@@ -300,6 +300,12 @@ class MarketRelay:
 			for d in out:
 				d.premarket_volume = volumes.get(d.symbol, 0.0)
 		return out, ("delayed" if self.feed == "delayed_sip" else "realtime")
+
+	async def get_news(self, symbols: list[str], limit: int = 50) -> list[NewsItem]:
+		"""The newest stories about ``symbols`` (Alpaca's news), newest first."""
+		found = await self.alpaca.data.get_news(symbols, limit=limit)
+		return [NewsItem(id=str(n.id), time=n.created_at, headline=n.headline, source=n.source, symbols=list(n.symbols),
+			summary=n.summary, url=n.url) for n in found]
 
 	async def last_session_end(self) -> datetime | None:
 		"""Outside the regular session: when the last one ended (Alpaca's calendar: half days end earlier); None:

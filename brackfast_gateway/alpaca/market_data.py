@@ -1,4 +1,4 @@
-"""Market Data API v2, stocks: historical bars / trades / quotes, latest data, snapshots."""
+"""Market Data API v2, stocks: historical bars / trades / quotes, latest data, snapshots; news (v1beta1)."""
 from __future__ import annotations
 
 from typing import AsyncIterator, Iterable
@@ -8,7 +8,7 @@ import msgspec
 from .config import PAPER, Credentials, Endpoints
 from .http import RestClient
 from .models.market import (
-	BarData, BarsPage, BarsParams, LatestBars, LatestQuotes, LatestTrades, QuoteData, QuotesPage,
+	BarData, BarsPage, BarsParams, LatestBars, LatestQuotes, LatestTrades, NewsArticle, NewsPage, QuoteData, QuotesPage,
 	QuotesParams, Snapshot, TradeData, TradesPage, TradesParams,
 )
 
@@ -75,3 +75,11 @@ class MarketDataClient(RestClient):
 
 	async def get_snapshots(self, symbols: Iterable[str] | str, *, feed: str | None = None) -> dict[str, Snapshot]:
 		return await self.get(f"{_STOCKS}/snapshots", self._latest_params(symbols, feed), dict[str, Snapshot])
+
+	# -- news ---------------------------------------------------------------------
+
+	async def get_news(self, symbols: Iterable[str] | str, *, limit: int = 50) -> list[NewsArticle]:
+		"""The newest stories about ``symbols`` (Alpaca: 50 a page at most), newest first, without their content."""
+		params = {"symbols": _symbols(symbols), "limit": max(1, min(limit, 50)), "sort": "desc", "include_content": False}
+		reply = await self.get("/v1beta1/news", params, NewsPage)
+		return reply.news

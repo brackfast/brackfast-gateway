@@ -2,19 +2,20 @@
 plan with snapshots, Alpaca's snapshots, and the gateway answering both messages."""
 import asyncio
 from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import aiohttp
 import msgspec
 from aiohttp import web
 
-from brackfast_gateway.alpaca import Asset, BarsPage, CalendarDay, Snapshot
+from brackfast_gateway.alpaca import Asset, BarsPage, CalendarDay, NewsArticle, Snapshot
 from brackfast_gateway.gateway.core import GatewayCore
 from brackfast_gateway.gateway.market import MarketRelay, snapshot_data
 from brackfast_gateway.gateway.massive import massive_snapshot
 from brackfast_gateway.gateway.sim import Simulation
 from brackfast_gateway.protocol import (
-	PROTOCOL_VERSION, Assets, GetAssets, GetSnapshots, Hello, SearchSymbols, Snapshots, Symbols, Welcome, decode_gateway,
-	encode,
+	PROTOCOL_VERSION, Assets, GetAssets, GetNews, GetSnapshots, Hello, News, NewsItem, SearchSymbols, Snapshots, Symbols,
+	Welcome, decode_client, decode_gateway, encode,
 )
 
 from test_gateway import Conn, free_port
@@ -202,6 +203,11 @@ class StubAlpaca:
 					for s in symbols if s != "S001"}
 				return msgspec.convert(body, dict[str, Snapshot])
 
+			async def get_news(self, symbols, limit=50):
+				outer.news.append((list(symbols), limit))
+				return msgspec.convert([{"id": 7, "headline": "S002 rises", "created_at": "2026-11-24T18:00:00Z",
+					"symbols": ["S002"], "source": "benzinga", "url": "https://x/7"}], list[NewsArticle])
+
 			def iter_bars(self, params):
 				outer.bar_requests.append(params)
 
@@ -213,6 +219,7 @@ class StubAlpaca:
 				return pages()
 
 		self.bar_requests: list = []
+		self.news: list = []
 		self.trading, self.data = Trading(), Data()
 
 
@@ -304,6 +311,9 @@ async def test_the_gateway_answers_a_screener(tmp_path):
 			await conn.send(SearchSymbols(request_id=12, query="a"))              # no list of assets: no search
 			refused = await conn.wait(lambda m: isinstance(m, Symbols) and m.request_id == 12)
 			assert refused.assets == [] and "no symbol search" in refused.text
+			await conn.send(GetNews(request_id=13, symbols=["AAA"]))             # Massive: no news
+			refused = await conn.wait(lambda m: isinstance(m, News) and m.request_id == 13)
+			assert refused.items == [] and "no news" in refused.text
 		relay._stream = None
 		await core.stop()
 
@@ -330,3 +340,40 @@ async def test_alpaca_premarket_volume_for_given_symbols():
 	asked = len(alpaca.bar_requests)
 	await relay.get_snapshots([])
 	assert len([p for p in alpaca.bar_requests[asked:] if p.timeframe == "30Min"]) == 0   # the whole market: not asked
+
+
+async def test_alpaca_news():
+	alpaca = StubAlpaca()
+	relay = MarketRelay(alpaca, publish=lambda *a: None, clock=lambda: NOW)
+	assert "news" in relay.features
+	items = await relay.get_news(["S002"], 20)
+	assert alpaca.news == [(["S002"], 20)]
+	n = items[0]
+	assert (n.id, n.headline, n.source, n.symbols, n.url) == ("7", "S002 rises", "benzinga", ["S002"], "https://x/7")
+	assert n.time == datetime(2026, 11, 24, 18, tzinfo=UTC)
+
+
+async def test_the_gateway_answers_news():
+	sent = []
+	client = SimpleNamespace(send=sent.append)
+
+	async def get_news(symbols, limit):
+		if symbols == ["BAD"]:
+			raise RuntimeError("HTTP 500")
+		return [NewsItem(id="1", time=NOW, headline=f"{symbols[0]} up", symbols=symbols)]
+
+	market = SimpleNamespace(provider="Alpaca", features=("news",), get_news=get_news)
+	core = SimpleNamespace(market=market, log=SimpleNamespace(warning=lambda *a: None))
+	await GatewayCore._get_news(core, GetNews(request_id=1, symbols=["aapl", "not a symbol!"], limit=999), client)
+	assert sent[-1].request_id == 1 and sent[-1].items[0].headline == "AAPL up" and not sent[-1].text
+	await GatewayCore._get_news(core, GetNews(request_id=2, symbols=["BAD"]), client)
+	assert sent[-1].items == [] and sent[-1].text == "HTTP 500"
+	await GatewayCore._get_news(core, GetNews(request_id=3, symbols=[]), client)
+	assert sent[-1].text == "no symbols"
+	market.features = ()
+	await GatewayCore._get_news(core, GetNews(request_id=4, symbols=["AAPL"]), client)
+	assert sent[-1].text == "Alpaca: no news"
+	# over the wire: both messages, the item's defaults left out
+	assert decode_client(encode(GetNews(request_id=5, symbols=["A"]))).limit == 50
+	back = decode_gateway(encode(News(request_id=5, items=[NewsItem(id="1", time=NOW, headline="h")])))
+	assert back.items[0].headline == "h" and back.items[0].symbols == [] and back.items[0].time == NOW
