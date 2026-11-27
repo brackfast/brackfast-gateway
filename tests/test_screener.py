@@ -370,7 +370,7 @@ async def test_the_gateway_answers_news():
 	assert asked[-1] == (500, None)                                             # NEWS_MAX at most
 	await GatewayCore._get_news(core, GetNews(request_id=6, symbols=["AAPL"], start=NOW), client)
 	assert asked[-1] == (50, NOW)
-	await GatewayCore._get_news(core, GetNews(request_id=7), client)          # no symbols: the whole market's
+	await GatewayCore._get_news(core, GetNews(request_id=7, symbols=[]), client)    # no symbols: the whole market's
 	assert sent[-1].items[0].headline == "Market up" and not sent[-1].text
 	await GatewayCore._get_news(core, GetNews(request_id=2, symbols=["BAD"]), client)
 	assert sent[-1].items == [] and sent[-1].text == "HTTP 500"
@@ -381,5 +381,6 @@ async def test_the_gateway_answers_news():
 	assert sent[-1].text == "Alpaca: no news"
 	# over the wire: both messages, the item's defaults left out
 	assert decode_client(encode(GetNews(request_id=5, symbols=["A"]))).limit == 50
+	assert b"symbols" in encode(GetNews(request_id=5, symbols=[]))                # sent also when empty
 	back = decode_gateway(encode(News(request_id=5, items=[NewsItem(id="1", time=NOW, headline="h")])))
 	assert back.items[0].headline == "h" and back.items[0].symbols == [] and back.items[0].time == NOW

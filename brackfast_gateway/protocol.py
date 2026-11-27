@@ -137,8 +137,8 @@ class GetNews(Message, tag="get_news"):
 	from ``start`` on (None: the newest whatever their age), answered with ``News``. Only when ``Welcome.features`` has "news" (Alpaca as the
 	data source)."""
 	request_id: int
-	symbols: list[str] = msgspec.field(default_factory=list)
-	limit: int = 50
+	symbols: list[str]                  # required, so that [] is sent too (a default is left out on the wire, and the
+	limit: int = 50                     # first gateway with news, 0.5.2.dev9, could not read a request without it)
 	start: datetime | None = None
 
 
