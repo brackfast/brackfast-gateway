@@ -13,7 +13,8 @@ from brackfast_gateway.gateway.market import MarketRelay, snapshot_data
 from brackfast_gateway.gateway.massive import massive_snapshot
 from brackfast_gateway.gateway.sim import Simulation
 from brackfast_gateway.protocol import (
-	PROTOCOL_VERSION, Assets, GetAssets, GetSnapshots, Hello, Snapshots, Welcome, decode_gateway, encode,
+	PROTOCOL_VERSION, Assets, GetAssets, GetSnapshots, Hello, SearchSymbols, Snapshots, Symbols, Welcome, decode_gateway,
+	encode,
 )
 
 from test_gateway import Conn, free_port
@@ -280,10 +281,19 @@ async def test_the_gateway_answers_a_screener(tmp_path):
 			conn = Conn(await session.ws_connect(f"ws://127.0.0.1:{core.port}/"))
 			await conn.send(Hello(protocol=PROTOCOL_VERSION, client="test"))
 			welcome = await conn.wait(lambda m: isinstance(m, Welcome))
-			assert set(welcome.features) == {"assets", "snapshots", "market_snapshot"}
+			assert set(welcome.features) == {"assets", "symbol_search", "snapshots", "market_snapshot"}
 			await conn.send(GetAssets(request_id=7))
 			assets = await conn.wait(lambda m: isinstance(m, Assets))
 			assert assets.request_id == 7 and len(assets.assets) == 4
+			# the symbol search: from the source's list (kept: not asked again), best first, the query sent back
+			asked = fake.requests.count("/v3/reference/tickers")
+			await conn.send(SearchSymbols(request_id=10, query="b", limit=5))
+			found = await conn.wait(lambda m: isinstance(m, Symbols) and m.request_id == 10)
+			assert found.query == "b" and [a.symbol for a in found.assets] == ["BBB"] and found.assets[0].name == "B Fund"
+			await conn.send(SearchSymbols(request_id=11, query="corp"))
+			found = await conn.wait(lambda m: isinstance(m, Symbols) and m.request_id == 11)
+			assert [a.symbol for a in found.assets] == ["AAA"]                      # a word of the name
+			assert fake.requests.count("/v3/reference/tickers") == asked
 			await conn.send(GetSnapshots(request_id=8, symbols=["aaa", "bad symbol!"]))
 			snaps = await conn.wait(lambda m: isinstance(m, Snapshots))
 			assert snaps.request_id == 8 and [s.symbol for s in snaps.snapshots] == ["AAA"] and snaps.delay == "end_of_day"
@@ -291,6 +301,9 @@ async def test_the_gateway_answers_a_screener(tmp_path):
 			await conn.send(GetSnapshots(request_id=9))
 			refused = await conn.wait(lambda m: isinstance(m, Snapshots) and m.request_id == 9)
 			assert refused.snapshots == [] and "whole market" in refused.text
+			await conn.send(SearchSymbols(request_id=12, query="a"))              # no list of assets: no search
+			refused = await conn.wait(lambda m: isinstance(m, Symbols) and m.request_id == 12)
+			assert refused.assets == [] and "no symbol search" in refused.text
 		relay._stream = None
 		await core.stop()
 

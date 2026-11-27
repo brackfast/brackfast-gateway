@@ -113,6 +113,15 @@ class GetAssets(Message, tag="get_assets"):
 	request_id: int
 
 
+class SearchSymbols(Message, tag="search_symbols"):
+	"""The symbols matching what is typed (the start of a symbol, or a word of the name), best first, answered with
+	``Symbols``: a symbol box's list. Only when ``Welcome.features`` has "symbol_search". A source that limits
+	searches (IB: about one a second) answers the newest of the queries sent meanwhile; the others get no answer."""
+	request_id: int
+	query: str
+	limit: int = 10
+
+
 class GetSnapshots(Message, tag="get_snapshots"):
 	"""Many symbols' numbers of the day at once (last, previous close, the day's open / high / low / volume),
 	answered with ``Snapshots``. ``symbols`` empty: the whole market, when ``Welcome.features`` has
@@ -266,6 +275,14 @@ class Assets(Message, tag="assets"):
 	text: str = ""                      # error text when the request failed (assets empty)
 
 
+class Symbols(Message, tag="symbols"):
+	"""Answer to SearchSymbols: the matches, best first (``short`` not known: "")."""
+	request_id: int
+	query: str
+	assets: list[AssetData]
+	text: str = ""                      # error text when the search failed (assets empty)
+
+
 class SnapshotData(msgspec.Struct, array_like=True, gc=False):
 	"""One symbol's day as an array [symbol, ts, last, prev_close, open, high, low, volume, close, prev_volume,
 	premarket_volume]; ts:
@@ -330,9 +347,11 @@ class Event(Message, tag="event"):
 
 ClientMessage = (
 	Hello | SubmitBracket | SubmitOco | SubmitOrder | ReplaceOrder | CancelOrder | CancelAll | ClosePosition
-	| FlattenAll | GetBars | GetAssets | GetSnapshots | Subscribe | Unsubscribe
+	| FlattenAll | GetBars | GetAssets | SearchSymbols | GetSnapshots | Subscribe | Unsubscribe
 )
-GatewayMessage = Welcome | Status | Account | Position | Order | Fill | Reply | Bars | Assets | Snapshots | Bar | Quote | Event
+GatewayMessage = (
+	Welcome | Status | Account | Position | Order | Fill | Reply | Bars | Assets | Symbols | Snapshots | Bar | Quote | Event
+)
 
 _encoder = msgspec.msgpack.Encoder()
 _client_decoder = msgspec.msgpack.Decoder(ClientMessage)

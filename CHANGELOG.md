@@ -6,6 +6,9 @@ What each version brings, for users. The build writes the section of the version
 
 ## Next
 
+- **Symbol search**: a client's symbol box asks for the symbols matching what is typed (the start of a symbol, or a
+  word of the name) and gets the best ten, with their names: Brackfast Orders' list under its symbol field, without
+  sending the whole list of symbols. With Alpaca and Massive (from their list of symbols); not with Yahoo Finance.
 - **A screener's data**: two new messages for clients (Brackfast Charts' watchlists and screener): the list
   of symbols, and many symbols' numbers of the day at once (last, previous close, open, high, low, volume,
   the previous day's volume, and with Alpaca for given symbols the pre-market volume).

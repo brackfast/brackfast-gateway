@@ -21,9 +21,10 @@ from .. import __version__
 from ..alpaca import Alpaca
 from ..protocol import (
 	FINAL, PROTOCOL_VERSION, Account, Assets, CancelAll, CancelOrder, ClosePosition, Event, FlattenAll, GetAssets,
-	GetBars, GetSnapshots, Hello, Message, Order, Position, ReplaceOrder, Reply, Snapshots, Status, SubmitBracket,
-	SubmitOco, SubmitOrder, Subscribe, Unsubscribe, Welcome, decode_client, encode,
+	GetBars, GetSnapshots, Hello, Message, Order, Position, ReplaceOrder, Reply, SearchSymbols, Snapshots, Status,
+	SubmitBracket, SubmitOco, SubmitOrder, Subscribe, Symbols, Unsubscribe, Welcome, decode_client, encode,
 )
+from ..search import AssetSearch
 from .barcache import BarCache
 from .broker import AlpacaBroker, Broker
 from .market import MarketRelay
@@ -145,6 +146,7 @@ class GatewayCore:
 		self._loops: list[asyncio.Task] = []
 		self._positions_soon: asyncio.TimerHandle | None = None
 		self._stopped = asyncio.Event()
+		self._search = AssetSearch()                # SearchSymbols over the source's list of assets
 		self._stop_requested = False
 
 	# -- lifecycle ------------------------------------------------------------------
@@ -369,7 +371,7 @@ class GatewayCore:
 	def _welcome(self, client: Client) -> None:
 		client.send(Welcome(protocol=PROTOCOL_VERSION, gateway=f"brackfastgw {__version__}", broker=self.broker.name,
 			environment=self.broker.environment, account=self.account.account if self.account else "",
-			features=list(getattr(self.market, "features", ()))))
+			features=self.features))
 		client.send(self.status)
 		if self.account is not None:
 			client.send(self.account)
@@ -421,6 +423,8 @@ class GatewayCore:
 				self._spawn(self._get_bars(cmd, client))
 			case GetAssets():
 				self._spawn(self._get_assets(cmd, client))
+			case SearchSymbols():
+				self._spawn(self._search_symbols(cmd, client))
 			case GetSnapshots():
 				self._spawn(self._get_snapshots(cmd, client))
 			case Subscribe():
@@ -648,6 +652,27 @@ class GatewayCore:
 			client.send(Assets(request_id=cmd.request_id, assets=[], text=str(exc)))
 			return
 		client.send(Assets(request_id=cmd.request_id, assets=assets))
+
+	@property
+	def features(self) -> list[str]:
+		"""Welcome.features: the data source's, and the symbol search where it has a list of assets."""
+		features = list(getattr(self.market, "features", ()))
+		return features + ["symbol_search"] if "assets" in features else features
+
+	async def _search_symbols(self, cmd: SearchSymbols, client: Client) -> None:
+		"""The symbols matching a symbol box's text, from the data source's list of assets (kept by the source)."""
+		if "symbol_search" not in self.features:
+			client.send(Symbols(request_id=cmd.request_id, query=cmd.query, assets=[],
+				text=f"{self.market.provider}: no symbol search"))
+			return
+		try:
+			assets = await self.market.get_assets()
+		except Exception as exc:
+			self.log.warning("symbol search failed: %s", exc)
+			client.send(Symbols(request_id=cmd.request_id, query=cmd.query, assets=[], text=str(exc)))
+			return
+		found = self._search(assets, cmd.query, max(1, min(cmd.limit, 50)))
+		client.send(Symbols(request_id=cmd.request_id, query=cmd.query, assets=found))
 
 	async def _get_snapshots(self, cmd: GetSnapshots, client: Client) -> None:
 		"""Many symbols' numbers of the day (none: the whole market, where the source has it)."""

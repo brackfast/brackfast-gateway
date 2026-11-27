@@ -43,6 +43,7 @@ market, so the version changed. Version 3 added `submit_oco`.
 | `flatten_all` | | Cancels all orders and closes all positions. |
 | `get_bars` | `request_id`, `symbol`, `timeframe`, `start`?, `end`?, `limit` (1000) | Historical bars, answered with `bars`. |
 | `get_assets` | `request_id` | The data source's symbols (US stocks and ETFs that trade), answered with `assets`. Only when `welcome.features` has `assets`. |
+| `search_symbols` | `request_id`, `query`, `limit` (10) | The symbols matching what is typed into a symbol box (the start of a symbol, or a word of the name; from two characters also inside a name), best first, answered with `symbols`. Only when `welcome.features` has `symbol_search`. A source that limits searches (IB: about one a second) answers the newest of the queries sent meanwhile; the others get no answer. |
 | `get_snapshots` | `request_id`, `symbols` (`[]` = the whole market) | Many symbols' numbers of the day, answered with `snapshots`. With symbols when `welcome.features` has `snapshots`, without when it has `market_snapshot`. |
 | `subscribe` | `symbols`, `quotes` (true), `bars` (true) | Live `quote` and 1-minute `bar` messages for the symbols. |
 | `unsubscribe` | `symbols` | Stops them. |
@@ -51,7 +52,7 @@ Order ids are chosen by the client: 1 to 48 characters from `A-Z a-z 0-9 _ - : .
 account. Quantities are whole shares. The gateway rounds prices to a valid tick: $0.01 from $1
 up, $0.0001 below.
 
-Every command except `get_bars`, `get_assets`, `get_snapshots`, `subscribe` and `unsubscribe` is answered with
+Every command except `get_bars`, `get_assets`, `search_symbols`, `get_snapshots`, `subscribe` and `unsubscribe` is answered with
 a `reply`.
 `ok: false` means it was refused, and `text` says why. An order that was sent shows its progress
 in `order` messages.
@@ -62,7 +63,7 @@ Timeframes: `1m` `2m` `5m` `15m` `30m` `1h` `1D` `1W` `1M`.
 
 | msg | Fields |
 |---|---|
-| `welcome` | `protocol`, `gateway` (name and version), `broker` (`alpaca`, or `simulated`: the gateway's simulated account, environment `paper`, account `SIMULATED`), `environment` (`paper` / `live`), `account`, `features` (what it answers beyond protocol 3's first messages: `assets`, `snapshots`, `market_snapshot`; older gateways send none, older clients ignore it) |
+| `welcome` | `protocol`, `gateway` (name and version), `broker` (`alpaca`, or `simulated`: the gateway's simulated account, environment `paper`, account `SIMULATED`), `environment` (`paper` / `live`), `account`, `features` (what it answers beyond protocol 3's first messages: `assets`, `symbol_search`, `snapshots`, `market_snapshot`; older gateways send none, older clients ignore it) |
 | `status` | `state` (`starting` / `ready` / `error` / `stopping`), `trading_connected`, `market_data_connected`, `clients`, `text` |
 | `account` | `account`, `currency`, `equity`, `last_equity` (at the previous close), `cash`, `buying_power`, `daytrade_count`, `pattern_day_trader`, `ts` |
 | `position` | `symbol`, `qty` (< 0 short; 0 = closed, sent once), `avg_price`, `current_price`, `market_value`, `unrealized_pl` |
@@ -71,6 +72,7 @@ Timeframes: `1m` `2m` `5m` `15m` `30m` `1h` `1D` `1W` `1M`.
 | `reply` | `command`, `id`, `ok`, `text` |
 | `bars` | `request_id`, `symbol`, `timeframe`, `bars` (oldest first; each one an array `[ts, open, high, low, close, volume]`, `ts` = the bar's start), `text` (error), `name` (the instrument's name, e.g. `Apple Inc. Common Stock`; optional, "" when unknown) |
 | `assets` | `request_id`, `assets` (by symbol; each one an array `[symbol, name, exchange, short]`, `short` = whether it can be sold short: "easy" (easy to borrow), "hard" (hard to borrow), "no", "" not known (Massive, Yahoo; optional: older gateways send 3 elements)), `text` (error) |
+| `symbols` | `request_id`, `query` (the search's), `assets` (best first; arrays as in `assets`, `short` ""), `text` (error) |
 | `snapshots` | `request_id`, `snapshots` (by symbol; each one an array `[symbol, ts, last, prev_close, open, high, low, volume, close, prev_volume, premarket_volume]`, `ts` = the time of `last`, 0.0 = not known; `close` = outside the regular session its last close (pre-market the previous session's, after hours today's; a half day's earlier), the extended hours' change is measured against it, 0.0 during the session or where the source does not know it (optional: older gateways send 8 elements); `prev_volume` = the previous trading day's volume (the day `prev_close` closed), 0.0 where not known (optional: older gateways send 8 or 9 elements); `premarket_volume` = the shares traded 4:00 - 9:30 New York on the latest trading day whose pre-market has begun (during it: so far; after the open: fixed), 0.0 where not known (Alpaca for given symbols only, not the whole market; Massive, Yahoo; optional: older gateways send fewer elements); symbols the source does not know are left out), `delay` (how old the numbers are: `realtime` / `delayed` (15 minutes) / `end_of_day`), `text` (error) |
 | `bar` | `symbol`, `ts`, `open`, `high`, `low`, `close`, `volume`, `complete` |
 | `quote` | `symbol`, `ts`, `bid`, `bid_size`, `ask`, `ask_size` |
