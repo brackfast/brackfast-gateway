@@ -6,7 +6,7 @@ What each version brings, for users. The build writes the section of the version
 
 ## Next
 
-- **News**: clients can ask for the newest news about symbols (headline, time, source, the symbols it is about,
+- **News**: clients can ask for the newest news about symbols (or the whole market's), from a given day on (headline, time, source, the symbols it is about,
   a summary and a link): Brackfast Charts' news table in the screener. With Alpaca as the data source;
   not with Massive or Yahoo Finance. Older clients are not affected.
 - **Symbol search**: a client's symbol box asks for the symbols matching what is typed (the start of a symbol, or a

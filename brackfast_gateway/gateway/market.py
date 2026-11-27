@@ -301,9 +301,9 @@ class MarketRelay:
 				d.premarket_volume = volumes.get(d.symbol, 0.0)
 		return out, ("delayed" if self.feed == "delayed_sip" else "realtime")
 
-	async def get_news(self, symbols: list[str], limit: int = 50) -> list[NewsItem]:
-		"""The newest stories about ``symbols`` (Alpaca's news), newest first."""
-		found = await self.alpaca.data.get_news(symbols, limit=limit)
+	async def get_news(self, symbols: list[str], limit: int = 50, start: datetime | None = None) -> list[NewsItem]:
+		"""The newest stories about ``symbols`` (Alpaca's news; from ``start`` on), newest first."""
+		found = await self.alpaca.data.get_news(symbols, limit=limit, start=start)
 		return [NewsItem(id=str(n.id), time=n.created_at, headline=n.headline, source=n.source, symbols=list(n.symbols),
 			summary=n.summary, url=n.url) for n in found]
 

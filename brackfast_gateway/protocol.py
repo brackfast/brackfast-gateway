@@ -12,6 +12,7 @@ from typing import Any
 import msgspec
 
 PROTOCOL_VERSION = 3                    # 2: SubmitBracket's stop_price (stop / stop limit entries); 3: SubmitOco
+NEWS_MAX = 500                          # GetNews.limit at most
 PORT = 4102                             # the default port, paper and live alike
 
 
@@ -132,11 +133,13 @@ class GetSnapshots(Message, tag="get_snapshots"):
 
 
 class GetNews(Message, tag="get_news"):
-	"""The newest news about ``symbols`` (``limit`` at most, newest first), answered with ``News``. Only when
-	``Welcome.features`` has "news" (Alpaca as the data source)."""
+	"""The newest news about ``symbols`` (empty: the whole market's) (``limit`` at most, NEWS_MAX, newest first),
+	from ``start`` on (None: the newest whatever their age), answered with ``News``. Only when ``Welcome.features`` has "news" (Alpaca as the
+	data source)."""
 	request_id: int
-	symbols: list[str]
+	symbols: list[str] = msgspec.field(default_factory=list)
 	limit: int = 50
+	start: datetime | None = None
 
 
 class Subscribe(Message, tag="subscribe"):

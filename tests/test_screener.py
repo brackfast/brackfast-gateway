@@ -203,8 +203,8 @@ class StubAlpaca:
 					for s in symbols if s != "S001"}
 				return msgspec.convert(body, dict[str, Snapshot])
 
-			async def get_news(self, symbols, limit=50):
-				outer.news.append((list(symbols), limit))
+			async def get_news(self, symbols, limit=50, start=None):
+				outer.news.append((list(symbols), limit, start))
 				return msgspec.convert([{"id": 7, "headline": "S002 rises", "created_at": "2026-11-24T18:00:00Z",
 					"symbols": ["S002"], "source": "benzinga", "url": "https://x/7"}], list[NewsArticle])
 
@@ -346,29 +346,35 @@ async def test_alpaca_news():
 	alpaca = StubAlpaca()
 	relay = MarketRelay(alpaca, publish=lambda *a: None, clock=lambda: NOW)
 	assert "news" in relay.features
-	items = await relay.get_news(["S002"], 20)
-	assert alpaca.news == [(["S002"], 20)]
+	items = await relay.get_news(["S002"], 20, NOW)
+	assert alpaca.news == [(["S002"], 20, NOW)]
 	n = items[0]
 	assert (n.id, n.headline, n.source, n.symbols, n.url) == ("7", "S002 rises", "benzinga", ["S002"], "https://x/7")
 	assert n.time == datetime(2026, 11, 24, 18, tzinfo=UTC)
 
 
 async def test_the_gateway_answers_news():
-	sent = []
+	sent, asked = [], []
 	client = SimpleNamespace(send=sent.append)
 
-	async def get_news(symbols, limit):
+	async def get_news(symbols, limit, start):
+		asked.append((limit, start))
 		if symbols == ["BAD"]:
 			raise RuntimeError("HTTP 500")
-		return [NewsItem(id="1", time=NOW, headline=f"{symbols[0]} up", symbols=symbols)]
+		return [NewsItem(id="1", time=NOW, headline=f"{symbols[0] if symbols else 'Market'} up", symbols=symbols)]
 
 	market = SimpleNamespace(provider="Alpaca", features=("news",), get_news=get_news)
 	core = SimpleNamespace(market=market, log=SimpleNamespace(warning=lambda *a: None))
 	await GatewayCore._get_news(core, GetNews(request_id=1, symbols=["aapl", "not a symbol!"], limit=999), client)
 	assert sent[-1].request_id == 1 and sent[-1].items[0].headline == "AAPL up" and not sent[-1].text
+	assert asked[-1] == (500, None)                                             # NEWS_MAX at most
+	await GatewayCore._get_news(core, GetNews(request_id=6, symbols=["AAPL"], start=NOW), client)
+	assert asked[-1] == (50, NOW)
+	await GatewayCore._get_news(core, GetNews(request_id=7), client)          # no symbols: the whole market's
+	assert sent[-1].items[0].headline == "Market up" and not sent[-1].text
 	await GatewayCore._get_news(core, GetNews(request_id=2, symbols=["BAD"]), client)
 	assert sent[-1].items == [] and sent[-1].text == "HTTP 500"
-	await GatewayCore._get_news(core, GetNews(request_id=3, symbols=[]), client)
+	await GatewayCore._get_news(core, GetNews(request_id=3, symbols=["not a symbol!"]), client)
 	assert sent[-1].text == "no symbols"
 	market.features = ()
 	await GatewayCore._get_news(core, GetNews(request_id=4, symbols=["AAPL"]), client)

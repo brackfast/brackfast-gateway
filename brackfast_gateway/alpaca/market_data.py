@@ -1,6 +1,7 @@
 """Market Data API v2, stocks: historical bars / trades / quotes, latest data, snapshots; news (v1beta1)."""
 from __future__ import annotations
 
+from datetime import datetime
 from typing import AsyncIterator, Iterable
 
 import msgspec
@@ -78,8 +79,14 @@ class MarketDataClient(RestClient):
 
 	# -- news ---------------------------------------------------------------------
 
-	async def get_news(self, symbols: Iterable[str] | str, *, limit: int = 50) -> list[NewsArticle]:
-		"""The newest stories about ``symbols`` (Alpaca: 50 a page at most), newest first, without their content."""
-		params = {"symbols": _symbols(symbols), "limit": max(1, min(limit, 50)), "sort": "desc", "include_content": False}
-		reply = await self.get("/v1beta1/news", params, NewsPage)
-		return reply.news
+	async def get_news(self, symbols: Iterable[str] | str, *, limit: int = 50, start: datetime | None = None) -> list[NewsArticle]:
+		"""The newest stories about ``symbols`` (none: all of them) (from ``start`` on), newest first, without their
+		content: ``limit`` at most, in pages of 50 (Alpaca's most)."""
+		params = {"symbols": _symbols(symbols) or None, "limit": max(1, min(limit, 50)), "sort": "desc", "include_content": False,
+			"start": start}
+		out: list[NewsArticle] = []
+		async for page in self.pages("/v1beta1/news", params, NewsPage):
+			out.extend(page.news)
+			if len(out) >= limit:
+				break
+		return out[:limit]

@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 import msgspec
 import pytest
 from aiohttp import web
@@ -90,7 +92,12 @@ async def test_news_asked_newest_first(fake):
 
 	fake.app.router.add_get("/v1beta1/news", news)
 	client = _client(MarketDataClient, await fake.start())
-	found = await client.get_news(["AAPL", "MSFT"], limit=500)
-	assert asked == [{"symbols": "AAPL,MSFT", "limit": "50", "sort": "desc", "include_content": "false"}]   # 50 at most
+	found = await client.get_news(["AAPL", "MSFT"], limit=2, start=datetime(2026, 11, 25, 5, tzinfo=timezone.utc))
+	assert asked[0] == {"symbols": "AAPL,MSFT", "limit": "2", "sort": "desc", "include_content": "false",
+		"start": "2026-11-25T05:00:00Z"}
+	assert asked[1]["page_token"] == "abc" and len(asked) == 2 and len(found) == 2       # pages until the limit
 	assert found[0].id == 24843171 and found[0].symbols == ["AAPL"] and found[0].created_at.hour == 14
+	asked.clear()
+	await client.get_news([], limit=1)                                         # all news: no symbols parameter
+	assert "symbols" not in asked[0]
 	await client.close()

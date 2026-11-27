@@ -20,7 +20,7 @@ from aiohttp import web
 from .. import __version__
 from ..alpaca import Alpaca
 from ..protocol import (
-	FINAL, PROTOCOL_VERSION, Account, Assets, CancelAll, CancelOrder, ClosePosition, Event, FlattenAll, GetAssets,
+	FINAL, NEWS_MAX, PROTOCOL_VERSION, Account, Assets, CancelAll, CancelOrder, ClosePosition, Event, FlattenAll, GetAssets,
 	GetBars, GetNews, GetSnapshots, Hello, Message, News, Order, Position, ReplaceOrder, Reply, SearchSymbols, Snapshots, Status,
 	SubmitBracket, SubmitOco, SubmitOrder, Subscribe, Symbols, Unsubscribe, Welcome, decode_client, encode,
 )
@@ -700,11 +700,11 @@ class GatewayCore:
 		if fetch is None or "news" not in getattr(self.market, "features", ()):
 			client.send(News(request_id=cmd.request_id, text=f"{self.market.provider}: no news"))
 			return
-		if not symbols:
+		if cmd.symbols and not symbols:              # (none at all: the whole market's news)
 			client.send(News(request_id=cmd.request_id, text="no symbols"))
 			return
 		try:
-			items = await fetch(symbols, max(1, min(cmd.limit, 50)))
+			items = await fetch(symbols, max(1, min(cmd.limit, NEWS_MAX)), cmd.start)
 		except Exception as exc:
 			self.log.warning("news failed: %s", exc)
 			client.send(News(request_id=cmd.request_id, text=str(exc)))

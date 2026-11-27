@@ -45,7 +45,7 @@ market, so the version changed. Version 3 added `submit_oco`.
 | `get_assets` | `request_id` | The data source's symbols (US stocks and ETFs that trade), answered with `assets`. Only when `welcome.features` has `assets`. |
 | `search_symbols` | `request_id`, `query`, `limit` (10) | The symbols matching what is typed into a symbol box (the start of a symbol, or a word of the name; from two characters also inside a name), best first, answered with `symbols`. Only when `welcome.features` has `symbol_search`. A source that limits searches (IB: about one a second) answers the newest of the queries sent meanwhile; the others get no answer. |
 | `get_snapshots` | `request_id`, `symbols` (`[]` = the whole market) | Many symbols' numbers of the day, answered with `snapshots`. With symbols when `welcome.features` has `snapshots`, without when it has `market_snapshot`. |
-| `get_news` | `request_id`, `symbols`, `limit` (50, at most 50) | The newest news about the symbols, newest first, answered with `news`. Only when `welcome.features` has `news` (Alpaca as the data source). |
+| `get_news` | `request_id`, `symbols` (`[]` = the whole market's news), `limit` (50, at most 500), `start`? (only stories from then on) | The newest news about the symbols, newest first, answered with `news`. Only when `welcome.features` has `news` (Alpaca as the data source). |
 | `subscribe` | `symbols`, `quotes` (true), `bars` (true) | Live `quote` and 1-minute `bar` messages for the symbols. |
 | `unsubscribe` | `symbols` | Stops them. |
 
