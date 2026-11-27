@@ -168,6 +168,22 @@ def _row_height() -> float:
 	return imgui.get_frame_height() + 2 * imgui.get_style().cell_padding.y
 
 
+def _round_corners(radius: float) -> None:
+	"""Right after end_table: the table's corners rounded as the frames' (imgui's tables have none). Outside a
+	quarter circle each corner is covered in the window's background, then the outer border is drawn again, rounded."""
+	lo, hi = imgui.get_item_rect_min(), imgui.get_item_rect_max()       # the table's outer rect
+	dl = imgui.get_window_draw_list()
+	bg = imgui.get_color_u32(imgui.Col_.window_bg)
+	for x, y, sx, sy in ((lo.x, lo.y, 1, 1), (hi.x, lo.y, -1, 1), (lo.x, hi.y, 1, -1), (hi.x, hi.y, -1, -1)):
+		toward = math.atan2(-sy, -sx)                                    # from the arc's center to the corner
+		dl.path_clear()
+		dl.path_line_to(imgui.ImVec2(x, y))
+		dl.path_arc_to(imgui.ImVec2(x + sx * radius, y + sy * radius), radius, toward - math.pi / 4,
+			toward + math.pi / 4)
+		dl.path_fill_concave(bg)
+	dl.add_rect(lo, hi, imgui.get_color_u32(imgui.Col_.table_border_strong), radius)
+
+
 def _logo(dl: imgui.ImDrawList, x: float, y: float, size: float) -> None:
 	"""The gateway's logo (assets/logo.svg: its 256-unit drawing) at (x, y), ``size`` px square, as vector shapes."""
 	s = size / 256
@@ -965,6 +981,7 @@ class GatewayWindow:
 				imgui.set_cursor_pos_y(imgui.get_cursor_pos_y() + imgui.get_style().frame_padding.y)
 				self._centered(text)
 		imgui.end_table()
+		_round_corners(look.CORNER_RADIUS)
 
 	@staticmethod
 	def _centered(text: str) -> None:
@@ -978,7 +995,7 @@ class GatewayWindow:
 		"""The connected clients. pad_outer_x and a wider cell padding: the text keeps off the edges."""
 		pad = imgui.get_style().cell_padding
 		imgui.push_style_var(imgui.StyleVar_.cell_padding, imgui.ImVec2(pad.x + 6, pad.y + 2))
-		opened = imgui.begin_table("clients", 3, imgui.TableFlags_.borders_inner_h | imgui.TableFlags_.row_bg
+		opened = imgui.begin_table("clients", 3, imgui.TableFlags_.borders_inner_h
 			| imgui.TableFlags_.pad_outer_x)
 		imgui.pop_style_var()
 		if not opened:
@@ -1003,7 +1020,7 @@ class GatewayWindow:
 			return
 		pad = imgui.get_style().cell_padding
 		imgui.push_style_var(imgui.StyleVar_.cell_padding, imgui.ImVec2(pad.x + 6, pad.y + 2))
-		opened = imgui.begin_table("bar_caches", 3, imgui.TableFlags_.borders_inner_h | imgui.TableFlags_.row_bg
+		opened = imgui.begin_table("bar_caches", 3, imgui.TableFlags_.borders_inner_h
 			| imgui.TableFlags_.pad_outer_x)
 		imgui.pop_style_var()
 		if opened:
@@ -1032,7 +1049,7 @@ class GatewayWindow:
 				lambda: core.call(core.clear_bar_cache))
 		imgui.same_line()
 		total = sum(size for _s, size, _u in snap.bar_caches)
-		imgui.text_colored(GREY, f"{total / 1e6:,.1f} MB in all")
+		imgui.text_colored(GREY, f"{total / 1e6:,.1f} MB total")
 		if imgui.is_item_hovered():                  # the folder is too long for the window
 			imgui.set_tooltip(snap.bar_cache_folder)
 
