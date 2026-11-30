@@ -251,7 +251,10 @@ class BarCache:
 	async def _get(self, source: str, symbol: str, timeframe: str, step: timedelta, start: datetime, end: datetime,
 			limit: int, fetch: Fetch, aligned: bool) -> list[BarData]:
 		settled = _ts(self.clock() - step - SETTLE)  # bars before it are complete and no longer corrected
-		lo_end, t = _ts(start), _ts(end) + 1         # [lo_end, t): the range still to answer, walking back
+		# [lo_end, t): the range still to answer, walking back. Not before 1970: a long request without a start (a
+		# chart's monthly series asking 20,000 daily bars: lookback reaches 1938) made fromtimestamp fail on Windows
+		# with "[Errno 22] Invalid argument" (2026-11-30); no source has bars that old
+		lo_end, t = max(_ts(start), 0), _ts(end) + 1
 		if aligned:
 			grid = int(step.total_seconds())
 			t = -(-t // grid) * grid                 # up to the next bar's start: none can lie between

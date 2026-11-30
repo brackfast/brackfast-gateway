@@ -91,6 +91,16 @@ async def test_older_bars_are_one_more_request(setup):
 	assert both == newest + older and source.calls == []
 
 
+async def test_a_start_before_1970_is_asked_from_1970(setup):
+	"""A long request without a start reaches before 1970 (a monthly series' 20,000 daily bars: 1938); on Windows
+	fromtimestamp failed with Errno 22 there (2026-11-30)."""
+	source, cache = setup
+	end = NOW - timedelta(days=2)
+	got = await get(cache, source, datetime(1938, 1, 1, tzinfo=timezone.utc), end, 500)
+	assert got == source.answer(T0, end, 500)
+	assert all(lo >= datetime(1970, 1, 1, tzinfo=timezone.utc) for lo, _hi, _limit in source.calls)
+
+
 async def test_random_requests_answer_as_the_source(setup):
 	source, cache = setup
 	rng = random.Random(7)
