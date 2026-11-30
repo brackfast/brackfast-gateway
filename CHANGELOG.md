@@ -4,7 +4,7 @@ What each version brings, for users. The build writes the section of the version
 `dist/brackfast-gateway-<version>-changes.md`, next to the archives (for the website). Add a section
 `## X.Y.Z` before tagging `vX.Y.Z`; the newest comes first.
 
-## Next
+## 0.6.1
 
 - **Massive removed** as a data source for now (`--massive`, Settings "Data source", "Use Massive" in the login
   dialog): it comes back once it is tested better. A gateway set to it starts with Alpaca again. The simulated
