@@ -126,7 +126,7 @@ class SearchSymbols(Message, tag="search_symbols"):
 class GetSnapshots(Message, tag="get_snapshots"):
 	"""Many symbols' numbers of the day at once (last, previous close, the day's open / high / low / volume),
 	answered with ``Snapshots``. ``symbols`` empty: the whole market, when ``Welcome.features`` has
-	"market_snapshot"; else when it has "snapshots". A data source without a live snapshot (Massive's free plan)
+	"market_snapshot"; else when it has "snapshots". A data source without a live snapshot
 	answers with the last trading day's end-of-day numbers (``Snapshots.delay``)."""
 	request_id: int
 	symbols: list[str] = msgspec.field(default_factory=list)
@@ -306,7 +306,7 @@ class SnapshotData(msgspec.Struct, array_like=True, gc=False):
 	volume (the day ``prev_close`` closed), 0.0 where not known (older gateways: no tenth element).
 	``premarket_volume``: shares traded 4:00 - 9:30 New York on the latest trading day whose pre-market has begun
 	(during it: so far; after the open: fixed); 0.0 where not known (Alpaca for given symbols only, not the whole
-	market; Massive, older gateways)."""
+	market; older gateways)."""
 	symbol: str
 	ts: datetime
 	last: float

@@ -30,7 +30,7 @@ def credentials(key_id: str, secret_key: str) -> None:
 
 
 def secret(value: str, replacement: str) -> None:
-	"""Another source's key (Massive's)."""
+	"""Another source's key."""
 	_add(value, replacement)
 
 

@@ -21,7 +21,6 @@ import msgspec
 from imgui_bundle import hello_imgui, imgui, immapp
 
 from ..alpaca.config import FEEDS, Credentials
-from .massive import FEEDS as MASSIVE_FEEDS
 from . import about, look, settings as settings_mod, updates as updates_mod
 from ..protocol import Status
 from .core import Snapshot
@@ -468,7 +467,6 @@ class GatewayWindow:
 			"bar_interval_ms": s.bar_interval_ms,
 			"check_updates": s.check_updates,
 			"data_source": s.data_source if s.data_source in settings_mod.SOURCES else "alpaca",
-			"massive_feed": s.massive_feed if s.massive_feed in MASSIVE_FEEDS else "delayed",
 			"bar_cache": s.bar_cache,
 			"bar_cache_mb": s.bar_cache_mb,
 			"simulate": s.simulate,
@@ -519,7 +517,7 @@ class GatewayWindow:
 				quote_interval_ms=f["quote_interval_ms"], bar_interval_ms=f["bar_interval_ms"],
 				check_updates=f.get("check_updates", True), simulate=f["simulate"], sim_cash=f["sim_cash"],
 				bar_cache=f["bar_cache"], bar_cache_mb=f["bar_cache_mb"], data_source=f["data_source"],
-				sim_all_hours=f["sim_all_hours"], massive_feed=f["massive_feed"])
+				sim_all_hours=f["sim_all_hours"])
 			try:
 				settings_mod.save(self._environment(), s)
 				self.form_message = "Saved. Restart the gateway to use the new settings."
@@ -576,20 +574,6 @@ class GatewayWindow:
 		changed, i = imgui.combo("##data_source", sources.index(f["data_source"]), list(settings_mod.SOURCES.values()))
 		if changed:
 			f["data_source"] = sources[i]
-		if f["data_source"] == "massive":
-			imgui.push_text_wrap_pos(label_w + field_w)
-			found = bool(self.launcher.massive_key)
-			imgui.text_colored(GREY if found else RED, f"Massive's market data with its API key ({'found' if found else 'missing'}: "
-				f"api_key under [massive] in {self.launcher.config.path.name}, or MASSIVE_API_KEY). Massive has no "
-				"account: the account is simulated.")
-			imgui.pop_text_wrap_pos()
-		if settings_mod.applies("massive_feed", f["data_source"]):
-			label("Data feed")
-			feeds = list(MASSIVE_FEEDS)
-			changed, i = imgui.combo("##massive_feed", feeds.index(f["massive_feed"]), feeds)
-			if changed:
-				f["massive_feed"] = feeds[i]
-			imgui.text_colored(GREY, "delayed: 15 min (Starter, Developer)  |  realtime: with quotes (Advanced)")
 		if settings_mod.applies("stock_feed", f["data_source"]):
 			label("Data feed")
 			feeds = list(FEEDS)
@@ -635,7 +619,7 @@ class GatewayWindow:
 
 	def _simulation_tab(self) -> None:
 		"""Settings -> Simulation: the simulated account (sim.py). With a data source that has an account (Alpaca)
-		it is a choice; with one that has none (Massive) the account is always simulated, and the choice is
+		it is a choice; with one that has none the account is always simulated, and the choice is
 		not shown."""
 		f = self.form
 		self._settings_header()
@@ -783,20 +767,11 @@ class GatewayWindow:
 		imgui.pop_text_wrap_pos()
 		if imgui.is_item_hovered():
 			imgui.set_tooltip(str(self.launcher.config.path))
-		if self.launcher.massive_key:            # a Massive key in config.cfg: its data instead
-			imgui.spacing()
-			imgui.separator()
-			imgui.push_text_wrap_pos(width)
-			imgui.text_colored(GREY, "Without an Alpaca account: Massive's prices (your API key) and a simulated account.")
-			imgui.pop_text_wrap_pos()
-			if look.button("Use Massive", imgui.ImVec2(width * 0.5, 0)):
-				self._use_source("massive")
-				imgui.close_current_popup()
 		self._settings_popup()                   # opened from here: nested in this dialog
 		imgui.end_popup()
 
 	def _use_source(self, source: str) -> None:
-		"""From the login dialog: another data source than Alpaca (Massive), from now on (the
+		"""From the login dialog: another data source than Alpaca, from now on (the
 		setting), started at once."""
 		env = self.login_env
 		try:

@@ -84,7 +84,7 @@ class Snapshot:
 
 	def __init__(self, core: GatewayCore) -> None:
 		self.environment = core.environment         # of Alpaca's keys; the account may be simulated all the same
-		self.provider = core.market.provider        # where the market data comes from: "Alpaca", "Massive"
+		self.provider = core.market.provider        # where the market data comes from: "Alpaca"
 		self.simulated = core.simulated
 		self.address = f"ws://{core.host}:{core.port}/"
 		self.status = core.status
@@ -108,7 +108,7 @@ class GatewayCore:
 			simulation: Simulation | None = None, bar_cache: BarCache | None = None, market: Any = None,
 			log: logging.Logger | None = None) -> None:
 		"""``alpaca``: the account and the market data at Alpaca. ``market`` instead: another data source (an object
-		with ``MarketRelay``'s methods, e.g. ``massive.MassiveRelay``); it has no account, so the account is simulated."""
+		with ``MarketRelay``'s methods: a market data source of its own); it has no account, so the account is simulated."""
 		if (alpaca is None) == (market is None):
 			raise ValueError("either alpaca or market")
 		self.alpaca = alpaca

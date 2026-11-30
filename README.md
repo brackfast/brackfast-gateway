@@ -9,8 +9,7 @@ Apps connect to the gateway and speak one protocol ([PROTOCOL.md](PROTOCOL.md));
 
 - [Alpaca](https://alpaca.markets): the one process that holds your API keys and talks to Alpaca's Trading and
   Market Data APIs.
-- [Massive](https://massive.com) (formerly Polygon.io): market data with a Massive API key.
-- A simulated account in the gateway, on either source's prices.
+- A simulated account in the gateway, on Alpaca's prices.
 
 Status: early, paper accounts only so far.
 
@@ -23,7 +22,6 @@ uv run brackfast-gateway --live          # config.cfg is a live account: confirm
 uv run brackfast-gateway --headless      # no window: config.cfg must hold the credentials
 uv run brackfast-gateway --config other.cfg   # another account file (it must exist)
 uv run brackfast-gateway --simulate      # a simulated account: Alpaca gives the market data only
-uv run brackfast-gateway --massive       # Massive's market data (formerly Polygon), its API key
 ```
 
 On Windows `.\brackfast-gateway.cmd` (`.\brack` + Tab) does the same as `uv run brackfast-gateway`, with the same
@@ -44,29 +42,6 @@ broker `simulated`, account `SIMULATED`) and use the same commands.
 - No margin rules, fees or buying power check. The account (cash, positions, working orders) is kept
   in `simulated-account-<environment>.json` next to the settings; Settings has a reset.
 
-### Massive
-
-With `--massive` (or Settings, Data source; or "Use Massive" in the login dialog, shown when there is a key) the
-market data comes from [Massive](https://massive.com), formerly Polygon.io (`brackfast_gateway/gateway/massive.py`). The
-account is the simulated one, as Massive has no orders. The API key comes from the account file (or the
-environment variable `MASSIVE_API_KEY`); a start without one, or with one Massive refuses, fails:
-
-```ini
-[massive]
-api_key = ...
-```
-
-- History: Massive's custom bars (`/v2/aggs/...`), extended hours included, split adjusted; as far back as the
-  plan reaches (Basic: 2 years, end of day). Through the bar cache (`massive.sqlite`). Weekly bars are put at
-  Monday (Massive: Sunday), as Alpaca's.
-- Live (Settings, Data feed): `delayed` (15 minutes, Starter and Developer plans) or `realtime` (Advanced). Second
-  bars build the forming 1m bar, Massive's minute bars are the complete ones. Quotes: with `realtime` Massive's
-  bid and ask; `delayed` has no quotes, so each second bar's close is sent as bid and ask (simulated fills
-  without a spread).
-- The Basic (free) plan has no websocket: history only. A stream the plan does not include is refused at login;
-  the gateway logs it and tries again every 5 minutes.
-- A request Massive answers with 429 (too many, the plan's limit per minute) is tried again after its wait.
-
 ### Bar cache
 
 Historical bars are kept on disk (`brackfast_gateway/gateway/barcache.py`; Settings, "Keep historical bars on disk"),
@@ -82,8 +57,7 @@ so a history request asks Alpaca only for what is missing:
 - A file above the size in the settings (500 MB) loses what was used longest ago at the next start.
 - The window's Bar Cache tab lists the sources' files with their sizes, each with Clear, and Clear All.
 
-The gateway is built in two halves for this: the market data (`market.py` for Alpaca, `massive.py`
-for Massive) and the broker (`broker.py`: `AlpacaBroker`, or `sim.SimBroker`, which knows nothing
+The gateway is built in two halves for this: the market data (`market.py` for Alpaca) and the broker (`broker.py`: `AlpacaBroker`, or `sim.SimBroker`, which knows nothing
 of Alpaca).
 
 The account comes from `config.cfg` in the gateway's folder: the project folder, or the folder of

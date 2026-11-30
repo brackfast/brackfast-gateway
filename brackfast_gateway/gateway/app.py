@@ -4,7 +4,6 @@
 	brackfast-gateway --live             # config.cfg is a live account: needs --live (the same port, 4102)
 	brackfast-gateway --headless         # no window (server, service)
 	brackfast-gateway --simulate         # a simulated account: orders stay in the gateway, Alpaca gives the market data
-	brackfast-gateway --massive          # Massive's market data (formerly Polygon; its API key), a simulated account
 	brackfast-gateway --config other.cfg # another account file than config.cfg
 
 The account's credentials come from config.cfg in the gateway's folder (the project folder, or the
@@ -15,9 +14,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import configparser
 import logging
-import os
 import shutil
 import signal
 import sys
@@ -45,11 +42,6 @@ TEMPLATE = """\
 environment = paper        ; paper | live (live also needs: brackfast-gateway --live)
 key_id =
 secret_key =
-
-; Massive (formerly Polygon): its market data instead of Alpaca's (brackfast-gateway --massive, or Settings,
-; Data source), with a simulated account. Or the environment variable MASSIVE_API_KEY.
-[massive]
-api_key =
 """
 LOG_FORMAT = "%(asctime)s.%(msecs)03d | %(name)-18s | %(levelname)-7s | %(message)s"
 
@@ -63,8 +55,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 	p.add_argument("--host", help="interface to listen on (default from the settings: 127.0.0.1, this machine only)")
 	p.add_argument("--port", type=int, help=f"default from the settings, else {PORT} (paper and live)")
 	p.add_argument("--headless", action="store_true", help="no window")
-	p.add_argument("--massive", action="store_true", help="market data from Massive (formerly Polygon; the API key "
-		"from [massive] in the account file, or MASSIVE_API_KEY), with a simulated account (also a setting)")
 	p.add_argument("--simulate", action="store_true", help="a simulated account: orders stay in the gateway and fill "
 		"from Alpaca's quotes (also a setting)")
 	p.add_argument("--log", default="", help="log file (default: brackfastgw-<environment>.log)")
@@ -82,21 +72,6 @@ def setup_logging(path: str) -> None:
 	root.addHandler(file)
 	redact.install(console, file)                # no key, secret or full account number in the log
 	logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
-
-
-def massive_key(cfg: Path | None) -> str:
-	"""The Massive API key: ``api_key`` under ``[massive]`` in the account file, else MASSIVE_API_KEY (or
-	POLYGON_API_KEY, its older name); "" when there is none."""
-	if cfg is not None and cfg.is_file():
-		parser = configparser.ConfigParser(inline_comment_prefixes=(";", "#"))
-		try:
-			parser.read(cfg, encoding="utf-8")
-			key = parser.get("massive", "api_key", fallback="").strip()
-		except configparser.Error:
-			key = ""
-		if key and not key.startswith("<"):
-			return key
-	return (os.environ.get("MASSIVE_API_KEY") or os.environ.get("POLYGON_API_KEY") or "").strip()
 
 
 def program_folder() -> Path:
@@ -117,11 +92,10 @@ class Launcher:
 	--port override them."""
 
 	def __init__(self, config: AlpacaConfig, *, host: str | None, port: int | None, simulate: bool = False,
-			source: str = "", massive_key: str = "") -> None:
+			source: str = "") -> None:
 		self.config = config
-		self.massive_key = massive_key               # Massive's API key ("": none), for the data source "massive"
 		self.host_arg, self.port_arg, self.simulate_arg = host, port, simulate
-		self.source_arg = source                     # "massive": --massive, whatever the setting says
+		self.source_arg = source                     # a data source for this start, whatever the setting says ("": the setting)
 		self.environment = config.environment       # the one running (or to start)
 		self.core: GatewayCore | None = None
 		self.thread: threading.Thread | None = None
@@ -136,8 +110,7 @@ class Launcher:
 		self.environment = environment or self.config.environment
 		config = msgspec.structs.replace(self.config, environment=self.environment,
 			credentials=credentials or self.config.credentials)
-		self.core = core = make_core(config, self.host_arg, self.port_arg, self.simulate_arg, source or self.source_arg,
-			self.massive_key)
+		self.core = core = make_core(config, self.host_arg, self.port_arg, self.simulate_arg, source or self.source_arg)
 		self.error, self.was_ready = None, False
 
 		def serve() -> None:
@@ -175,10 +148,10 @@ def data_source(environment: str, source: str = "") -> str:
 
 
 def make_core(config: AlpacaConfig, host: str | None, port: int | None, simulate: bool = False,
-		source: str = "", massive_key: str = "") -> GatewayCore:
+		source: str = "") -> GatewayCore:
 	"""The gateway for an account: host, port and data feed from its environment's settings, unless
 	given on the command line. ``simulate`` (or the setting): a simulated account, kept next to the settings.
-	``source`` (or the setting) "massive": Massive's data with ``massive_key`` (none: the start fails, saying where it goes), the account simulated."""
+	``source``: the data source for this start ("": the setting; Alpaca is the only one since 2026-11-30)."""
 	log = logging.getLogger("brackfast_gateway")
 	settings = settings_mod.load(config.environment)
 	host = host or settings.host
@@ -189,15 +162,6 @@ def make_core(config: AlpacaConfig, host: str | None, port: int | None, simulate
 	cache = BarCache(settings_mod.bar_cache_folder(), max_mb=max(10, settings.bar_cache_mb), enabled=settings.bar_cache)
 	if host not in ("127.0.0.1", "localhost", "::1"):
 		log.warning("listening on %s: every computer that reaches port %d can trade this account", host, port)
-	if data_source(config.environment, source) == "massive":
-		from .massive import MassiveRelay
-		redact.secret(massive_key, "<massive key>")
-		simulation = Simulation(file=settings_mod.simulation_file("massive"), cash=settings.sim_cash,
-			all_hours=settings.sim_all_hours)
-		relay = MassiveRelay(massive_key, feed=settings.massive_feed, cache=cache, **intervals)
-		log.info("brackfastgw %s, Massive data (%s), simulated account (%s), ws://%s:%d/, bar cache %s", __version__,
-			relay.feed, simulation.file, host, port, "on" if cache.enabled else "off")
-		return GatewayCore(market=relay, host=host, port=port, simulation=simulation, **intervals)
 	if config.credentials is not None:
 		redact.credentials(config.credentials.key_id, config.credentials.secret_key)
 	feed = settings.stock_feed or config.stock_feed
@@ -257,25 +221,20 @@ def main(argv: list[str] | None = None) -> int:
 	update_check = updates_mod.UpdateCheck()
 	if settings_mod.load(config.environment).check_updates:
 		update_check.start()                     # in the background; the window shows a newer one, headless logs it
-	source = "massive" if args.massive else ""
-	key = massive_key(cfg)
+	source = ""
 	if args.headless:
 		if config.credentials is None and data_source(config.environment, source) == "alpaca":
 			print(f"brackfastgw: no credentials in {cfg}: fill in key_id and secret_key (headless, nobody to ask)",
 				file=sys.stderr)
 			return 2
-		if data_source(config.environment, source) == "massive" and not key:
-			print(f"brackfastgw: no Massive API key: put api_key under [massive] in {cfg}, or set MASSIVE_API_KEY",
-				file=sys.stderr)
-			return 2
-		return _run_headless(make_core(config, args.host, args.port, args.simulate, source, key))
+		return _run_headless(make_core(config, args.host, args.port, args.simulate, source))
 
 	try:
 		from .window import GatewayWindow
 	except ImportError:
 		print("brackfastgw: the window needs imgui-bundle (pip install brackfast-gateway[ui]); or use --headless", file=sys.stderr)
 		return 2
-	launcher = Launcher(config, host=args.host, port=args.port, simulate=args.simulate, source=source, massive_key=key)
+	launcher = Launcher(config, host=args.host, port=args.port, simulate=args.simulate, source=source)
 	if not launcher.needs_login():
 		launcher.start()                         # else the window asks for them first
 	GatewayWindow(launcher, update_check).run()

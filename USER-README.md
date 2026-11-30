@@ -1,6 +1,6 @@
 The Brackfast Gateway (formerly the Alpaca Gateway) runs on your computer between your trading
-programs and the market: your Alpaca account (https://alpaca.markets), or Massive's
-(https://massive.com) prices with a simulated account. It is the only program that holds your Alpaca API key. Your trading
+programs and the market: your Alpaca account (https://alpaca.markets), or a simulated account on
+Alpaca's prices. It is the only program that holds your Alpaca API key. Your trading
 programs connect to the gateway, and the gateway places their orders and passes on account
 updates and market data.
 
@@ -117,29 +117,6 @@ The settings are stored in:
 They hold no API keys.
 
 
-MASSIVE
--------
-
-The gateway can take its market data from Massive (formerly Polygon.io, https://massive.com) instead
-of Alpaca. You need a Massive API key: put it into config.cfg in the gateway's folder,
-
-    [massive]
-    api_key = your key
-
-then click "Use Massive" in the login dialog, or choose it in Settings, "Data source" (then restart
-the gateway). The account is then the simulated one (see SIMULATED ACCOUNT), as Massive has no
-orders.
-
-    - Settings, "Data feed": "delayed" (15 minutes late; Starter and Developer plans) or "realtime"
-      (Advanced plan). Choose the one your plan includes.
-    - History: as far back as your plan reaches, extended hours included.
-    - With "delayed" Massive sends no bid and ask: both show the last price and simulated orders
-      fill at it, without a spread. With "realtime" they are Massive's bid and ask.
-    - The free (Basic) plan gives history only: no live prices.
-
-To go back to Alpaca: Settings, "Data source", Alpaca, then restart.
-
-
 BAR CACHE
 ---------
 
@@ -194,7 +171,6 @@ after ./brackfast-gateway on Linux:
     --live          start with the live account of config.cfg (or of FILE)
     --headless      no window (config.cfg or FILE must then hold the keys)
     --simulate      a simulated account for this start (see SIMULATED ACCOUNT)
-    --massive       Massive's market data for this start (see MASSIVE)
     --port PORT     the port for this start, instead of the setting
     --host ADDRESS  the network address to listen on, instead of the setting
 

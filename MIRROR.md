@@ -45,8 +45,8 @@ messages or identities.
 
 - Organisation `brackfast` (member list private), repository public; Issues, Wiki, Projects and Discussions off.
   Pull requests cannot be switched off; the workflow closes them.
-- Description: "Local gateway between trading apps and brokers / market data (Alpaca, Massive, a simulated
-  account): speaks a small msgpack-over-WebSocket protocol." Website https://brackfast.io; topics alpaca, massive,
+- Description: "Local gateway between trading apps and brokers / market data (Alpaca, a simulated account):
+  speaks a small msgpack-over-WebSocket protocol." Website https://brackfast.io; topics alpaca,
   trading, websocket, msgpack, gateway, python.
 - The workflow checked 2026-11-21 in a private throwaway repository: a pull request was closed within seconds with
   the message (not tested on the mirror itself, where a test pull request would stay visible).
