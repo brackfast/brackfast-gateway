@@ -6,6 +6,9 @@ What each version brings, for users. The build writes the section of the version
 
 ## Next
 
+- **Yahoo Finance removed** as a data source (`--yahoo`, Settings "Data source", "Use Yahoo Finance" in the login
+  dialog): it used Yahoo's web site without an interface meant for programs. A gateway set to it starts with Alpaca
+  again; without an Alpaca account, Massive's data (with its API key) and the simulated account remain.
 - **News**: clients can ask for the newest news about symbols (or the whole market's), from a given day on (headline, time, source, the symbols it is about,
   a summary and a link): Brackfast Charts' news table in the screener. With Alpaca as the data source;
   not with Massive or Yahoo Finance. Older clients are not affected.

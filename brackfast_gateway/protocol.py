@@ -306,7 +306,7 @@ class SnapshotData(msgspec.Struct, array_like=True, gc=False):
 	volume (the day ``prev_close`` closed), 0.0 where not known (older gateways: no tenth element).
 	``premarket_volume``: shares traded 4:00 - 9:30 New York on the latest trading day whose pre-market has begun
 	(during it: so far; after the open: fixed); 0.0 where not known (Alpaca for given symbols only, not the whole
-	market; Massive, Yahoo, older gateways)."""
+	market; Massive, older gateways)."""
 	symbol: str
 	ts: datetime
 	last: float

@@ -33,7 +33,9 @@ Origin's commits carry the author's name and email, and older versions of `LICEN
 the name in the copyright line. The mirror is rewritten on a temporary clone (origin never is): every author,
 committer and tagger becomes `Brackfast Gateway <noreply@brackfast.io>`, and the authors' names, read from the history,
 are replaced in every version of every file (full name -> "The Brackfast Gateway authors", first name -> "NAME"). No
-name is written in the repository for this. The mirror's commit ids differ from origin's but stay the same on every
+name is written in the repository for this. Files in `EXCLUDE` are taken out of every commit: the Yahoo Finance data
+source (`yahoo.py`, `test_yahoo.py`), removed on 2026-11-30, whose legal footing was unclear; the mirror's history was
+replaced that day (`--force`) so it shows them nowhere. The mirror's commit ids differ from origin's but stay the same on every
 push, so no push needs force; except after IDENTITY or AUTHORS changed (`--force`: done once on
 2026-11-25, for the rename to the Brackfast Gateway, which also changed the tags' ids). `--replace-text FILE` adds replacements; `--keep-authors` pushes the history unchanged.
 Checked 2026-11-21 on a fresh clone from GitHub: 33 commits, tags v0.1.0 to v0.3.0, no name or email in files,
@@ -43,8 +45,8 @@ messages or identities.
 
 - Organisation `brackfast` (member list private), repository public; Issues, Wiki, Projects and Discussions off.
   Pull requests cannot be switched off; the workflow closes them.
-- Description: "Local gateway between trading apps and brokers / market data (Alpaca, Yahoo Finance, a simulated
-  account): speaks a small msgpack-over-WebSocket protocol." Website https://brackfast.io; topics alpaca, yahoo-finance,
+- Description: "Local gateway between trading apps and brokers / market data (Alpaca, Massive, a simulated
+  account): speaks a small msgpack-over-WebSocket protocol." Website https://brackfast.io; topics alpaca, massive,
   trading, websocket, msgpack, gateway, python.
 - The workflow checked 2026-11-21 in a private throwaway repository: a pull request was closed within seconds with
   the message (not tested on the mirror itself, where a test pull request would stay visible).

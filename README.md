@@ -10,7 +10,6 @@ Apps connect to the gateway and speak one protocol ([PROTOCOL.md](PROTOCOL.md));
 - [Alpaca](https://alpaca.markets): the one process that holds your API keys and talks to Alpaca's Trading and
   Market Data APIs.
 - [Massive](https://massive.com) (formerly Polygon.io): market data with a Massive API key.
-- Yahoo Finance (unofficial): market data without an account or keys.
 - A simulated account in the gateway, on either source's prices.
 
 Status: early, paper accounts only so far.
@@ -24,7 +23,6 @@ uv run brackfast-gateway --live          # config.cfg is a live account: confirm
 uv run brackfast-gateway --headless      # no window: config.cfg must hold the credentials
 uv run brackfast-gateway --config other.cfg   # another account file (it must exist)
 uv run brackfast-gateway --simulate      # a simulated account: Alpaca gives the market data only
-uv run brackfast-gateway --yahoo         # Yahoo Finance's market data (unofficial), no account, no keys
 uv run brackfast-gateway --massive       # Massive's market data (formerly Polygon), its API key
 ```
 
@@ -45,24 +43,6 @@ broker `simulated`, account `SIMULATED`) and use the same commands.
   position's shares.
 - No margin rules, fees or buying power check. The account (cash, positions, working orders) is kept
   in `simulated-account-<environment>.json` next to the settings; Settings has a reset.
-
-### Yahoo Finance
-
-With `--yahoo` (or Settings, Data source; or "Use Yahoo Finance" in the login dialog) the market data comes
-from Yahoo Finance instead of Alpaca (`brackfast_gateway/gateway/yahoo.py`). No account and no keys are needed; the
-account is the simulated one, as Yahoo has no orders.
-
-**Unofficial:** Yahoo has no public API. The gateway uses what Yahoo's web site uses (its chart endpoint and
-its price stream); Yahoo can change or block that at any time, and its terms of use apply to you. Nothing about
-you is sent.
-
-- History: 1m bars for the last 30 days, 2m to 1h for the last 60 days, daily, weekly and monthly as far
-  back as there is; extended hours included, prices split adjusted. Through the bar cache (`yahoo.sqlite`).
-- Live: each symbol's last price, sent as a quote with that price as bid and ask (Yahoo sends no bid / ask),
-  and as the forming 1m bar; after each minute Yahoo's own bar of that minute replaces it.
-- Simulated fills are therefore at the last price, without a spread.
-- Overnight prices (20:00 to 04:00 New York) are quotes only, there are no bars for them.
-- US stocks and ETFs by their ticker (`BRK.B` is asked as Yahoo's `BRK-B`).
 
 ### Massive
 
@@ -102,8 +82,8 @@ so a history request asks Alpaca only for what is missing:
 - A file above the size in the settings (500 MB) loses what was used longest ago at the next start.
 - The window's Bar Cache tab lists the sources' files with their sizes, each with Clear, and Clear All.
 
-The gateway is built in two halves for this: the market data (`market.py` for Alpaca, `yahoo.py`
-for Yahoo Finance, `massive.py` for Massive) and the broker (`broker.py`: `AlpacaBroker`, or `sim.SimBroker`, which knows nothing
+The gateway is built in two halves for this: the market data (`market.py` for Alpaca, `massive.py`
+for Massive) and the broker (`broker.py`: `AlpacaBroker`, or `sim.SimBroker`, which knows nothing
 of Alpaca).
 
 The account comes from `config.cfg` in the gateway's folder: the project folder, or the folder of

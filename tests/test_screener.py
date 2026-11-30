@@ -319,7 +319,7 @@ async def test_the_gateway_answers_a_screener(tmp_path):
 			await conn.send(GetSnapshots(request_id=8, symbols=["aaa", "bad symbol!"]))
 			snaps = await conn.wait(lambda m: isinstance(m, Snapshots))
 			assert snaps.request_id == 8 and [s.symbol for s in snaps.snapshots] == ["AAA"] and snaps.delay == "end_of_day"
-			core.market.features = ("snapshots",)                       # a source without the whole market (Yahoo)
+			core.market.features = ("snapshots",)                       # a source without the whole market
 			await conn.send(GetSnapshots(request_id=9))
 			refused = await conn.wait(lambda m: isinstance(m, Snapshots) and m.request_id == 9)
 			assert refused.snapshots == [] and "whole market" in refused.text

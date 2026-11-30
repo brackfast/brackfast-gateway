@@ -99,3 +99,12 @@ def test_gateway_settings(tmp_path):
 	s = settings.load("paper", file)
 	assert (s.stock_feed, s.port_for("paper"), s.host) == ("sip", 4555, "0.0.0.0")
 	assert settings.load("live", file).port_for("live") == 4102 and settings.load("live", file).host == "127.0.0.1"
+
+
+def test_a_removed_data_source_becomes_alpaca(tmp_path):
+	"""Yahoo Finance was removed (2026-11-30): a gateway set to it starts with Alpaca; its other settings stay."""
+	from brackfast_gateway.gateway import settings
+	file = tmp_path / "settings.json"
+	file.write_bytes(msgspec.json.encode({"paper": {"data_source": "yahoo", "port": 4555}}))
+	s = settings.load("paper", file)
+	assert (s.data_source, s.port) == ("alpaca", 4555)

@@ -10,12 +10,13 @@ gets ahead of it).
 The mirror carries no personal name: on a temporary bare clone (origin's history is never touched), git filter-repo
 (through uvx) makes every author, committer and tagger `IDENTITY`, and replaces the authors' names in every version
 of every file (the full name, its spellings without umlauts -> `AUTHORS`, the first name alone -> `FIRST_NAME`).
-The names are read from the history, so none is written in this repository. filter-repo gives the same commit ids
+The names are read from the history, so none is written in this repository. Files in `EXCLUDE` are taken out of every
+commit (the Yahoo Finance data source, removed 2026-11-30, in all its places). filter-repo gives the same commit ids
 for the same input, so pushing again later needs no force.
 
 	--replace-text FILE   more replacements (git filter-repo's expressions file)
 	--keep-authors        push origin's history as it is, names included
-	--force               replace the mirror's history (after IDENTITY or AUTHORS changed: every commit id changes)
+	--force               replace the mirror's history (after IDENTITY, AUTHORS or EXCLUDE changed: commit ids change)
 """
 from __future__ import annotations
 
@@ -32,6 +33,9 @@ REFSPECS = ["refs/heads/main:refs/heads/main", "refs/tags/*:refs/tags/*"]
 IDENTITY = "Brackfast Gateway <noreply@brackfast.io>"     # up to 2026-11-25 "Alpaca Gateway ..."
 AUTHORS = "The Brackfast Gateway authors"
 FIRST_NAME = "NAME"
+# taken out of every commit: Yahoo Finance's data source (removed 2026-11-30), under the package's names over time
+EXCLUDE = ["brackfast_gateway/gateway/yahoo.py", "brackfastgw/gateway/yahoo.py", "alpacagw/gateway/yahoo.py",
+	"tests/test_yahoo.py"]
 UMLAUTS = [{"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss"},
 	{"ä": "a", "ö": "o", "ü": "u", "Ä": "A", "Ö": "O", "Ü": "U", "ß": "ss"}]
 
@@ -75,14 +79,15 @@ def rewritten_clone(work: Path, extra: Path | None) -> Path:
 	clone = work / "mirror.git"
 	git("clone", "--quiet", "--bare", "--no-local", str(ROOT), str(clone))
 	names, emails = people(clone)
-	mailmap, expressions = work / "mailmap", work / "replace.txt"
+	mailmap, expressions, paths = work / "mailmap", work / "replace.txt", work / "paths.txt"
+	paths.write_text("".join(f"{p}\n" for p in EXCLUDE), encoding="utf-8")
 	mailmap.write_text("".join(f"{IDENTITY} <{e}>\n" for e in sorted(emails)), encoding="utf-8")
 	text = replacements(names)
 	if extra:
 		text += extra.read_text(encoding="utf-8").splitlines()
 	expressions.write_text("\n".join(text) + "\n", encoding="utf-8")
-	subprocess.run(["uvx", "git-filter-repo", "--force", "--mailmap", str(mailmap), "--replace-text", str(expressions)],
-		cwd=clone, check=True)
+	subprocess.run(["uvx", "git-filter-repo", "--force", "--mailmap", str(mailmap), "--replace-text", str(expressions),
+		"--paths-from-file", str(paths), "--invert-paths"], cwd=clone, check=True)
 	left = [n for n in people(clone)[0] if n != IDENTITY.split(" <")[0]]
 	if left:
 		sys.exit(f"names left in the rewritten history: {left}")
@@ -106,7 +111,9 @@ def main() -> None:
 		sys.exit("--keep-authors pushes the history unchanged: no --replace-text with it")
 	check_main()
 	with tempfile.TemporaryDirectory(prefix="brackfastgw-mirror-") as tmp:
-		source = ROOT if args.keep_authors else rewritten_clone(Path(tmp), args.replace_text)
+		if args.keep_authors:
+			sys.exit("--keep-authors would publish EXCLUDE's files again: not any more")
+		source = rewritten_clone(Path(tmp), args.replace_text)
 		push = ["push", "--porcelain", *(["--dry-run"] if args.dry_run else []), *(["--force"] if args.force else []), args.url, *REFSPECS]
 		print("git", " ".join(push), f"(from {source})")
 		git(*push, cwd=source, capture=False)

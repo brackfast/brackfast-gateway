@@ -576,12 +576,6 @@ class GatewayWindow:
 		changed, i = imgui.combo("##data_source", sources.index(f["data_source"]), list(settings_mod.SOURCES.values()))
 		if changed:
 			f["data_source"] = sources[i]
-		yahoo = f["data_source"] == "yahoo"
-		if yahoo:
-			imgui.push_text_wrap_pos(label_w + field_w)
-			imgui.text_colored(GREY, "No account and no keys: prices as on Yahoo's web site, the account is simulated. "
-				"Yahoo offers no API for this: it can stop working at any time.")
-			imgui.pop_text_wrap_pos()
 		if f["data_source"] == "massive":
 			imgui.push_text_wrap_pos(label_w + field_w)
 			found = bool(self.launcher.massive_key)
@@ -641,7 +635,7 @@ class GatewayWindow:
 
 	def _simulation_tab(self) -> None:
 		"""Settings -> Simulation: the simulated account (sim.py). With a data source that has an account (Alpaca)
-		it is a choice; with one that has none (Yahoo Finance) the account is always simulated, and the choice is
+		it is a choice; with one that has none (Massive) the account is always simulated, and the choice is
 		not shown."""
 		f = self.form
 		self._settings_header()
@@ -789,24 +783,20 @@ class GatewayWindow:
 		imgui.pop_text_wrap_pos()
 		if imgui.is_item_hovered():
 			imgui.set_tooltip(str(self.launcher.config.path))
-		imgui.spacing()
-		imgui.separator()
-		imgui.push_text_wrap_pos(width)
-		imgui.text_colored(GREY, "Without an Alpaca account: Yahoo Finance's prices (unofficial) and a simulated account.")
-		imgui.pop_text_wrap_pos()
-		if look.button("Use Yahoo Finance", imgui.ImVec2(width * 0.5, 0)):
-			self._use_source("yahoo")
-			imgui.close_current_popup()
 		if self.launcher.massive_key:            # a Massive key in config.cfg: its data instead
-			imgui.same_line()
-			if look.button("Use Massive", imgui.ImVec2(-1, 0)):
+			imgui.spacing()
+			imgui.separator()
+			imgui.push_text_wrap_pos(width)
+			imgui.text_colored(GREY, "Without an Alpaca account: Massive's prices (your API key) and a simulated account.")
+			imgui.pop_text_wrap_pos()
+			if look.button("Use Massive", imgui.ImVec2(width * 0.5, 0)):
 				self._use_source("massive")
 				imgui.close_current_popup()
 		self._settings_popup()                   # opened from here: nested in this dialog
 		imgui.end_popup()
 
 	def _use_source(self, source: str) -> None:
-		"""From the login dialog: another data source than Alpaca (Yahoo Finance, Massive), from now on (the
+		"""From the login dialog: another data source than Alpaca (Massive), from now on (the
 		setting), started at once."""
 		env = self.login_env
 		try:

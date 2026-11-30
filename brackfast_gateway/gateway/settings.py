@@ -19,7 +19,7 @@ log = logging.getLogger("brackfast_gateway.settings")
 
 
 # data_source -> its name in the window
-SOURCES = {"alpaca": "Alpaca", "massive": "Massive (formerly Polygon)", "yahoo": "Yahoo Finance (unofficial)"}
+SOURCES = {"alpaca": "Alpaca", "massive": "Massive (formerly Polygon)"}    # "yahoo" until 2026-11-30: removed
 
 
 # settings only some data sources have (the others: every source); the window shows a setting only for its sources
@@ -37,8 +37,8 @@ def applies(setting: str, source: str) -> bool:
 
 class GatewaySettings(msgspec.Struct, kw_only=True):
 	data_source: str = "alpaca"              # where the market data comes from: "alpaca" (with its account) | "massive"
-	                                         # (massive.py: its API key, no account) | "yahoo" (yahoo.py: no account, no
-	                                         # keys); without an account the account is simulated
+	                                         # (massive.py: its API key, no account, the account simulated); another
+	                                         # (Yahoo Finance's "yahoo", removed 2026-11-30) becomes "alpaca"
 	massive_feed: str = "delayed"            # Massive's stream: "delayed" (15 min, Starter / Developer) | "realtime" (Advanced)
 	stock_feed: str = ""                     # "" = the account config's stock_feed
 	port: int = 0                            # 0 = the default port (4102, paper and live)
@@ -51,6 +51,10 @@ class GatewaySettings(msgspec.Struct, kw_only=True):
 	simulate: bool = False                   # a simulated account (sim.py): Alpaca gives the market data only
 	sim_cash: float = 100_000.0              # of a new simulated account, and after its reset
 	sim_all_hours: bool = False              # simulated fills whenever there is a quote, not in regular hours only
+
+	def __post_init__(self) -> None:
+		if self.data_source not in SOURCES:          # a source this version no longer has
+			self.data_source = "alpaca"
 
 	def port_for(self, environment: str) -> int:
 		return self.port or PORT

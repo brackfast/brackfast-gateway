@@ -4,7 +4,6 @@
 	brackfast-gateway --live             # config.cfg is a live account: needs --live (the same port, 4102)
 	brackfast-gateway --headless         # no window (server, service)
 	brackfast-gateway --simulate         # a simulated account: orders stay in the gateway, Alpaca gives the market data
-	brackfast-gateway --yahoo            # Yahoo Finance's market data (unofficial; no account, no keys), a simulated account
 	brackfast-gateway --massive          # Massive's market data (formerly Polygon; its API key), a simulated account
 	brackfast-gateway --config other.cfg # another account file than config.cfg
 
@@ -64,8 +63,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 	p.add_argument("--host", help="interface to listen on (default from the settings: 127.0.0.1, this machine only)")
 	p.add_argument("--port", type=int, help=f"default from the settings, else {PORT} (paper and live)")
 	p.add_argument("--headless", action="store_true", help="no window")
-	p.add_argument("--yahoo", action="store_true", help="market data from Yahoo Finance (unofficial: no account, no "
-		"keys), with a simulated account (also a setting)")
 	p.add_argument("--massive", action="store_true", help="market data from Massive (formerly Polygon; the API key "
 		"from [massive] in the account file, or MASSIVE_API_KEY), with a simulated account (also a setting)")
 	p.add_argument("--simulate", action="store_true", help="a simulated account: orders stay in the gateway and fill "
@@ -124,7 +121,7 @@ class Launcher:
 		self.config = config
 		self.massive_key = massive_key               # Massive's API key ("": none), for the data source "massive"
 		self.host_arg, self.port_arg, self.simulate_arg = host, port, simulate
-		self.source_arg = source                     # "yahoo": --yahoo, whatever the setting says
+		self.source_arg = source                     # "massive": --massive, whatever the setting says
 		self.environment = config.environment       # the one running (or to start)
 		self.core: GatewayCore | None = None
 		self.thread: threading.Thread | None = None
@@ -181,8 +178,7 @@ def make_core(config: AlpacaConfig, host: str | None, port: int | None, simulate
 		source: str = "", massive_key: str = "") -> GatewayCore:
 	"""The gateway for an account: host, port and data feed from its environment's settings, unless
 	given on the command line. ``simulate`` (or the setting): a simulated account, kept next to the settings.
-	``source`` (or the setting) "yahoo": Yahoo Finance's data instead of Alpaca's, no keys, the account simulated;
-	"massive": Massive's data with ``massive_key`` (none: the start fails, saying where it goes), the account simulated."""
+	``source`` (or the setting) "massive": Massive's data with ``massive_key`` (none: the start fails, saying where it goes), the account simulated."""
 	log = logging.getLogger("brackfast_gateway")
 	settings = settings_mod.load(config.environment)
 	host = host or settings.host
@@ -193,14 +189,6 @@ def make_core(config: AlpacaConfig, host: str | None, port: int | None, simulate
 	cache = BarCache(settings_mod.bar_cache_folder(), max_mb=max(10, settings.bar_cache_mb), enabled=settings.bar_cache)
 	if host not in ("127.0.0.1", "localhost", "::1"):
 		log.warning("listening on %s: every computer that reaches port %d can trade this account", host, port)
-	if data_source(config.environment, source) == "yahoo":
-		from .yahoo import YahooRelay
-		simulation = Simulation(file=settings_mod.simulation_file("yahoo"), cash=settings.sim_cash,
-			all_hours=settings.sim_all_hours)
-		log.info("brackfastgw %s, Yahoo Finance data (unofficial), simulated account (%s), ws://%s:%d/, bar cache %s",
-			__version__, simulation.file, host, port, "on" if cache.enabled else "off")
-		return GatewayCore(market=YahooRelay(cache=cache, **intervals), host=host, port=port, simulation=simulation,
-			**intervals)
 	if data_source(config.environment, source) == "massive":
 		from .massive import MassiveRelay
 		redact.secret(massive_key, "<massive key>")
@@ -269,10 +257,7 @@ def main(argv: list[str] | None = None) -> int:
 	update_check = updates_mod.UpdateCheck()
 	if settings_mod.load(config.environment).check_updates:
 		update_check.start()                     # in the background; the window shows a newer one, headless logs it
-	if args.yahoo and args.massive:
-		print("brackfastgw: --yahoo or --massive, not both", file=sys.stderr)
-		return 2
-	source = "yahoo" if args.yahoo else "massive" if args.massive else ""
+	source = "massive" if args.massive else ""
 	key = massive_key(cfg)
 	if args.headless:
 		if config.credentials is None and data_source(config.environment, source) == "alpaca":
