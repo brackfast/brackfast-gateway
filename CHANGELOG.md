@@ -4,23 +4,23 @@ What each version brings, for users. The build writes the section of the version
 `dist/brackfast-gateway-<version>-changes.md`, next to the archives (for the website). Add a section
 `## X.Y.Z` before tagging `vX.Y.Z`; the newest comes first.
 
-## Next
+## 0.6.0
 
 - **Yahoo Finance removed** as a data source (`--yahoo`, Settings "Data source", "Use Yahoo Finance" in the login
   dialog): it used Yahoo's web site without an interface meant for programs. A gateway set to it starts with Alpaca
   again; without an Alpaca account, Massive's data (with its API key) and the simulated account remain.
 - **News**: clients can ask for the newest news about symbols (or the whole market's), from a given day on (headline, time, source, the symbols it is about,
   a summary and a link): Brackfast Charts' news table in the screener. With Alpaca as the data source;
-  not with Massive or Yahoo Finance. Older clients are not affected.
+  not with Massive. Older clients are not affected.
 - **Symbol search**: a client's symbol box asks for the symbols matching what is typed (the start of a symbol, or a
   word of the name) and gets the best ten, with their names: Brackfast Orders' list under its symbol field, without
-  sending the whole list of symbols. With Alpaca and Massive (from their list of symbols); not with Yahoo Finance.
+  sending the whole list of symbols. With Alpaca and Massive (from their list of symbols).
 - **A screener's data**: two new messages for clients (Brackfast Charts' watchlists and screener): the list
   of symbols, and many symbols' numbers of the day at once (last, previous close, open, high, low, volume,
   the previous day's volume, and with Alpaca for given symbols the pre-market volume).
   Alpaca: real-time (or 15 minutes delayed with `delayed_sip`). Massive on every plan: with snapshots (Starter
   and more) as the plan delivers them, on the free plan the last trading day's end-of-day numbers (the whole
-  market in one request). Yahoo Finance: the numbers for given symbols. Outside the regular session also the
+  market in one request). Outside the regular session also the
   session's last close, for the change in extended hours (Alpaca from its market calendar, Massive with a paid
   plan). With Alpaca the list of symbols also says whether each one can be sold short (easy or hard to borrow).
   Older clients are not affected.
