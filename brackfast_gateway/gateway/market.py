@@ -279,18 +279,24 @@ class MarketRelay:
 
 		parts = [symbols[k:k + SNAPSHOT_CHUNK] for k in range(0, len(symbols), SNAPSHOT_CHUNK)]
 		out: list[SnapshotData] = []
+		days: dict[str, tuple[datetime, float]] = {}  # symbol -> its daily bar (start, close)
 		for found in await asyncio.gather(*(chunk(p) for p in parts)):
 			for symbol, snap in sorted(found.items()):
 				data = snapshot_data(symbol, snap) if snap is not None else None
 				if data is not None:
 					out.append(data)
+					if snap.daily_bar is not None and snap.daily_bar.close:
+						days[symbol] = (snap.daily_bar.timestamp, snap.daily_bar.close)
+		end = None
 		try:
-			closes = await self.regular_closes([d.symbol for d in out])
+			closes = await self.regular_closes([d.symbol for d in out], days)
+			end = await self.last_session_end() if closes else None    # (the calendar: kept, not asked again)
 		except Exception as exc:                     # the change of the day stays; only the extended hours' is missing
 			self.log.info("regular closes: %s", exc)
 			closes = {}
 		for d in out:
 			d.close = closes.get(d.symbol, 0.0)
+			d.close_time = end if d.close else None   # when that close was: the session's end
 		if listed:
 			try:
 				volumes = await self.premarket_volumes([d.symbol for d in out])
@@ -365,15 +371,24 @@ class MarketRelay:
 				book[symbol] = (now, volume, final)
 		return {s: book[s][1] for s in symbols if s in book and book[s][1]}
 
-	async def regular_closes(self, symbols: list[str]) -> dict[str, float]:
-		"""Outside the regular session: each symbol's close at the last session's end (its last minute bar within
-		CLOSE_LOOKBACK before it); {} during a session. Kept per session: asked once per symbol."""
+	async def regular_closes(self, symbols: list[str], days: dict[str, tuple[datetime, float]] | None = None
+			) -> dict[str, float]:
+		"""Outside the regular session: each symbol's close at the last session's end; {} during a session. The
+		official close: the daily bar's close when the snapshot's daily bar is that session's (``days``: symbol ->
+		its start, close; extended hours' trades do not move it, the closing auction is in it), else the last minute
+		bar within CLOSE_LOOKBACK before the end (asked; that misses the closing auction, printed at the end itself:
+		MU on 27 Nov 2026, 645.76 against the official 646.95, so the change of the day was off; 2026-11-30). Kept
+		per session: asked once per symbol."""
 		end = await self.last_session_end()
 		if end is None or not symbols:
 			return {}
 		known = self._closes.setdefault(end, {})
 		for old in [e for e in self._closes if e != end]:
 			del self._closes[old]
+		session_day = end.astimezone(NEW_YORK).date()
+		for symbol, (start, close) in (days or {}).items():
+			if start.astimezone(NEW_YORK).date() == session_day:
+				known[symbol] = close                    # (newer than a minute bar's: replaces it)
 		missing = [s for s in symbols if s not in known]
 		for k in range(0, len(missing), SNAPSHOT_CHUNK):
 			part = missing[k:k + SNAPSHOT_CHUNK]

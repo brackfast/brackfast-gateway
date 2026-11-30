@@ -297,7 +297,7 @@ class Symbols(Message, tag="symbols"):
 
 class SnapshotData(msgspec.Struct, array_like=True, gc=False):
 	"""One symbol's day as an array [symbol, ts, last, prev_close, open, high, low, volume, close, prev_volume,
-	premarket_volume]; ts:
+	premarket_volume, close_time]; ts:
 	the time of
 	``last`` (a trade, or the day bar's start for end-of-day numbers). 0.0: not known. ``close``: outside the regular
 	session, its last close (the 16:00 one, a half day's earlier) that the extended hours' change is measured
@@ -318,6 +318,8 @@ class SnapshotData(msgspec.Struct, array_like=True, gc=False):
 	close: float = 0.0
 	prev_volume: float = 0.0
 	premarket_volume: float = 0.0
+	close_time: datetime | None = None       # when ``close`` was made: the session's end (a half day's 13:00); None: not
+	                                         # known (no close, a source without a calendar, older gateways)
 
 
 class Snapshots(Message, tag="snapshots"):

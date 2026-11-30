@@ -237,7 +237,7 @@ async def test_alpaca_assets_and_snapshots_in_chunks():
 	assert (s.symbol, s.last, s.prev_close, s.open, s.volume) == ("S002", 5.0, 4.5, 4.0, 9000.0)
 	assert s.prev_volume == 8000.0
 	assert snapshot_data("X", msgspec.convert({}, Snapshot)) is None
-	assert all(s.close == 0.0 for s in snaps)                   # NOW: Tuesday 13:00 New York, in the session
+	assert all(s.close == 0.0 and s.close_time is None for s in snaps)    # NOW: Tuesday 13:00 New York, in the session
 
 
 async def test_alpaca_regular_close_from_the_calendar():
@@ -257,6 +257,21 @@ async def test_alpaca_regular_close_from_the_calendar():
 	assert await relay.last_session_end() is None
 	now[0] = datetime(2026, 11, 24, 13, tzinfo=UTC)              # Tuesday 08:00: Monday's 16:00
 	assert await relay.last_session_end() == datetime(2026, 11, 23, 21, tzinfo=UTC)
+
+
+async def test_alpaca_regular_close_is_the_daily_bars_when_it_is_that_sessions():
+	"""The official close (with the closing auction): the snapshot's daily bar's close when it is the last
+	session's day; no minute bars asked for those."""
+	alpaca = StubAlpaca()
+	now = [datetime(2026, 11, 24, 23, tzinfo=UTC)]               # Tuesday 18:00 New York: after Tuesday's 16:00
+	relay = MarketRelay(alpaca, publish=lambda *a: None, clock=lambda: now[0])
+	snaps, _ = await relay.get_snapshots(["S003", "S002"])
+	assert [s.close for s in snaps] == [5.0, 5.0]                # the daily bar of the 24th (not the minute bars' 9.0)
+	assert snaps[0].close_time == datetime(2026, 11, 24, 21, tzinfo=UTC)    # made at the session's end, 16:00
+	assert not [p for p in alpaca.bar_requests if p.timeframe == "1Min"]
+	now[0] = datetime(2026, 11, 25, 12, tzinfo=UTC)              # Wednesday 07:00: still Tuesday's session, kept
+	snaps, _ = await relay.get_snapshots(["S003"])
+	assert snaps[0].close == 5.0
 
 
 def test_messages_round_trip():
