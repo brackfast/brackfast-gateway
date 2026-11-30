@@ -31,7 +31,9 @@ uv run --no-project tools/push_github_mirror.py https://github.com/brackfast/bra
 
 Origin's commits carry the author's name and email, and older versions of `LICENSE` and `brackfastgw/gateway/about.py`
 the name in the copyright line. The mirror is rewritten on a temporary clone (origin never is): every author,
-committer and tagger becomes `Brackfast Gateway <noreply@brackfast.io>`, and the authors' names, read from the history,
+committer and tagger becomes the GitHub account brackfast-io (its no-reply address, `IDENTITY`; since 2026-11-30, before
+`Brackfast Gateway <noreply@brackfast.io>`), `Co-Authored-By:` lines leave the commit messages (GitHub would list a
+co-author as a contributor), and the authors' names, read from the history,
 are replaced in every version of every file (full name -> "The Brackfast Gateway authors", first name -> "NAME"). No
 name is written in the repository for this. Files in `EXCLUDE` are taken out of every commit: the Yahoo Finance data
 source (`yahoo.py`, `test_yahoo.py`), removed on 2026-11-30, whose legal footing was unclear; the mirror's history was

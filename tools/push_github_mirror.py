@@ -10,7 +10,8 @@ gets ahead of it).
 The mirror carries no personal name: on a temporary bare clone (origin's history is never touched), git filter-repo
 (through uvx) makes every author, committer and tagger `IDENTITY`, and replaces the authors' names in every version
 of every file (the full name, its spellings without umlauts -> `AUTHORS`, the first name alone -> `FIRST_NAME`).
-The names are read from the history, so none is written in this repository. Files in `EXCLUDE` are taken out of every
+The names are read from the history, so none is written in this repository. "Co-Authored-By:" lines leave the commit
+messages (GitHub would list a co-author as the repository's contributor). Files in `EXCLUDE` are taken out of every
 commit (the Yahoo Finance data source, removed 2026-11-30, in all its places). filter-repo gives the same commit ids
 for the same input, so pushing again later needs no force.
 
@@ -30,7 +31,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 GITHUB_URL = re.compile(r"^(git@github\.com:|https://github\.com/)[\w.-]+/[\w.-]+?(\.git)?$")
 REFSPECS = ["refs/heads/main:refs/heads/main", "refs/tags/*:refs/tags/*"]
-IDENTITY = "Brackfast Gateway <noreply@brackfast.io>"     # up to 2026-11-25 "Alpaca Gateway ..."
+IDENTITY = "Brackfast <363213632+brackfast-io@users.noreply.github.com>"     # the GitHub account brackfast-io (its no-reply address); until 2026-11-30 "Brackfast Gateway <noreply@brackfast.io>"
+# commit messages without their co-author trailers (origin keeps them): GitHub lists a co-author as a contributor
+STRIP_TRAILERS = (
+	"lines = [l for l in message.split(b'\\n') if not l.lower().startswith(b'co-authored-by:')]\n"
+	"return b'\\n'.join(lines).rstrip() + b'\\n'"
+)
 AUTHORS = "The Brackfast Gateway authors"
 FIRST_NAME = "NAME"
 # taken out of every commit: Yahoo Finance's data source (removed 2026-11-30), under the package's names over time
@@ -87,10 +93,12 @@ def rewritten_clone(work: Path, extra: Path | None) -> Path:
 		text += extra.read_text(encoding="utf-8").splitlines()
 	expressions.write_text("\n".join(text) + "\n", encoding="utf-8")
 	subprocess.run(["uvx", "git-filter-repo", "--force", "--mailmap", str(mailmap), "--replace-text", str(expressions),
-		"--paths-from-file", str(paths), "--invert-paths"], cwd=clone, check=True)
+		"--paths-from-file", str(paths), "--invert-paths", "--message-callback", STRIP_TRAILERS], cwd=clone, check=True)
 	left = [n for n in people(clone)[0] if n != IDENTITY.split(" <")[0]]
 	if left:
 		sys.exit(f"names left in the rewritten history: {left}")
+	if "co-authored-by:" in git("log", "--all", "--format=%B", cwd=clone).lower():
+		sys.exit("co-author trailers left in the rewritten history")
 	return clone
 
 
