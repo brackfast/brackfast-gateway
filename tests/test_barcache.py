@@ -213,3 +213,9 @@ async def test_sources_listed_cleared_and_switched_off(tmp_path):
 			end=datetime(2026, 10, 27, 14, 0, tzinfo=timezone.utc)))
 	assert len(alpaca.data.requests) == 2
 	cache.close()
+
+
+def test_the_folder_is_the_gateway_settings_one():
+	from brackfast_gateway import barcache
+	from brackfast_gateway.gateway import settings
+	assert barcache.folder() == settings.bar_cache_folder()
