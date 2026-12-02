@@ -20,8 +20,8 @@ from aiohttp import web
 from .. import __version__
 from ..alpaca import Alpaca
 from ..protocol import (
-	FINAL, NEWS_MAX, PROTOCOL_VERSION, Account, Assets, CancelAll, CancelOrder, ClosePosition, Event, FlattenAll, GetAssets,
-	GetBars, GetNews, GetSnapshots, Hello, Message, News, Order, Position, ReplaceOrder, Reply, SearchSymbols, Snapshots, Status,
+	BARS_MANY, FINAL, NEWS_MAX, PROTOCOL_VERSION, Account, Assets, BarsMany, CancelAll, CancelOrder, ClosePosition, Event, FlattenAll, GetAssets,
+	GetBars, GetBarsMany, GetNews, GetSnapshots, Hello, Message, News, Order, Position, ReplaceOrder, Reply, SearchSymbols, Snapshots, Status,
 	SubmitBracket, SubmitOco, SubmitOrder, Subscribe, Symbols, Unsubscribe, Welcome, decode_client, encode,
 )
 from ..search import AssetSearch
@@ -421,6 +421,8 @@ class GatewayCore:
 				self._spawn(self.flatten(client))
 			case GetBars():
 				self._spawn(self._get_bars(cmd, client))
+			case GetBarsMany():
+				self._spawn(self._get_bars_many(cmd, client))
 			case GetAssets():
 				self._spawn(self._get_assets(cmd, client))
 			case SearchSymbols():
@@ -640,6 +642,29 @@ class GatewayCore:
 	async def _get_bars(self, cmd: GetBars, client: Client) -> None:
 		client.send(await self.market.get_bars(GetBars(request_id=cmd.request_id, symbol=cmd.symbol.upper(),
 			timeframe=cmd.timeframe, start=cmd.start, end=cmd.end, limit=cmd.limit)))
+
+	async def _get_bars_many(self, cmd: GetBarsMany, client: Client) -> None:
+		"""Many symbols' bars at once, where the data source has it ("bars_many")."""
+		from .market import TIMEFRAMES
+		fetch = getattr(self.market, "get_bars_many", None)
+		symbols = [s.upper() for s in cmd.symbols if SYMBOL_RE.match(s.upper())]
+		answer = lambda text, bars={}: BarsMany(request_id=cmd.request_id, timeframe=cmd.timeframe, bars=bars, text=text)
+		if fetch is None or "bars_many" not in getattr(self.market, "features", ()):
+			client.send(answer(f"{self.market.provider}: no bars of many symbols at once"))
+			return
+		if cmd.timeframe not in TIMEFRAMES:
+			client.send(answer(f"unknown timeframe {cmd.timeframe!r}; one of {', '.join(TIMEFRAMES)}"))
+			return
+		if not symbols or len(symbols) > BARS_MANY:
+			client.send(answer(f"{len(symbols)} symbols: 1 to {BARS_MANY} at once"))
+			return
+		try:
+			bars = await fetch(symbols, cmd.timeframe, cmd.start, cmd.end)
+		except Exception as exc:
+			self.log.warning("bars of %d symbols %s failed: %s", len(symbols), cmd.timeframe, exc)
+			client.send(answer(str(exc)))
+			return
+		client.send(answer("", bars))
 
 	async def _get_assets(self, cmd: GetAssets, client: Client) -> None:
 		"""The data source's list of assets (a screener's universe); a source without one says so."""

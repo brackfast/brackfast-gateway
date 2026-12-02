@@ -128,7 +128,7 @@ def snapshot_data(symbol: str, snap: Snapshot) -> SnapshotData | None:
 
 class MarketRelay:
 	provider = "Alpaca"
-	features = ("assets", "snapshots", "market_snapshot", "news")    # Welcome.features: what a screener can ask
+	features = ("assets", "snapshots", "market_snapshot", "news", "bars_many")    # Welcome.features: what a screener can ask
 
 	def __init__(self, alpaca: Any, *, publish: Callable[[str, str, Any], None], log: logging.Logger | None = None,
 			bar_interval: float = 0.25, quote_interval: float = 0.1, fill_delay: float = FILL_DELAY,
@@ -225,6 +225,16 @@ class MarketRelay:
 			if len(rows) >= limit:
 				break
 		return rows[:limit]
+
+	async def get_bars_many(self, symbols: list[str], timeframe: str, start: datetime, end: datetime | None) -> dict[str, list[BarData]]:
+		"""Many symbols' bars from ``start`` to ``end`` (None: now) in one of Alpaca's multi-symbol requests (its
+		pages of 10,000 bars across the symbols), oldest first; a symbol without bars is left out. Not through the
+		bar cache: a screen's whole-market daily bars, kept by the client."""
+		params = BarsParams(symbols=symbols, timeframe=TIMEFRAMES[timeframe][0], start=start,
+			end=end or datetime.now(timezone.utc), sort="asc", limit=10_000)
+		found = await self.alpaca.data.get_bars(params)
+		return {symbol: [BarData(b.timestamp, b.open, b.high, b.low, b.close, b.volume) for b in rows]
+			for symbol, rows in found.items() if rows}
 
 	async def name(self, symbol: str) -> str:
 		"""The asset's name from Alpaca (once per symbol); "" when Alpaca has none or is not reached (asked again)."""

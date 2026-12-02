@@ -298,3 +298,40 @@ async def test_the_gateway_answers_news():
 	assert b"symbols" in encode(GetNews(request_id=5, symbols=[]))                # sent also when empty
 	back = decode_gateway(encode(News(request_id=5, items=[NewsItem(id="1", time=NOW, headline="h")])))
 	assert back.items[0].headline == "h" and back.items[0].symbols == [] and back.items[0].time == NOW
+
+
+async def test_many_symbols_bars_at_once():
+	from brackfast_gateway.alpaca import BarData as AlpacaBarData
+	from brackfast_gateway.protocol import BARS_MANY, BarData, BarsMany, GetBarsMany
+	alpaca = StubAlpaca()
+	asked = []
+
+	async def get_bars(params):
+		asked.append(params)
+		return {s: msgspec.convert([{"t": "2026-11-23T05:00:00Z", "o": 1, "h": 2, "l": 0.5, "c": 1.5, "v": 100},
+			{"t": "2026-11-24T05:00:00Z", "o": 1.5, "h": 2, "l": 1, "c": 1.8, "v": 90}], list[AlpacaBarData])
+			for s in params.symbols if s != "S002"} | {"S002": []}
+
+	alpaca.data.get_bars = get_bars
+	relay = MarketRelay(alpaca, publish=lambda *a: None, clock=lambda: NOW)
+	assert "bars_many" in relay.features
+	found = await relay.get_bars_many(["S001", "S002"], "1D", NOW - timedelta(days=5), None)
+	assert asked[-1].symbols == ["S001", "S002"] and asked[-1].timeframe == "1Day" and asked[-1].sort == "asc"
+	assert list(found) == ["S001"] and [b.close for b in found["S001"]] == [1.5, 1.8]     # S002: none, left out
+	# the gateway: checked, then by symbol
+	sent = []
+	client = SimpleNamespace(send=sent.append)
+	core = SimpleNamespace(market=relay, log=SimpleNamespace(warning=lambda *a: None))
+	await GatewayCore._get_bars_many(core, GetBarsMany(request_id=1, symbols=["s001", "bad symbol!"], timeframe="1D", start=NOW), client)
+	assert sent[-1].request_id == 1 and list(sent[-1].bars) == ["S001"] and not sent[-1].text
+	await GatewayCore._get_bars_many(core, GetBarsMany(request_id=2, symbols=["S001"] * (BARS_MANY + 1), timeframe="1D", start=NOW), client)
+	assert sent[-1].bars == {} and "at once" in sent[-1].text
+	await GatewayCore._get_bars_many(core, GetBarsMany(request_id=3, symbols=["S001"], timeframe="7D", start=NOW), client)
+	assert "unknown timeframe" in sent[-1].text
+	core.market = SimpleNamespace(provider="Stub", features=())
+	await GatewayCore._get_bars_many(core, GetBarsMany(request_id=4, symbols=["S001"], timeframe="1D", start=NOW), client)
+	assert "no bars of many symbols" in sent[-1].text
+	# over the wire
+	back = decode_gateway(encode(BarsMany(request_id=5, timeframe="1D", bars={"A": [BarData(NOW, 1, 2, 0.5, 1.5, 10)]})))
+	assert back.bars["A"][0].close == 1.5 and back.text == ""
+	assert decode_client(encode(GetBarsMany(request_id=6, symbols=["A"], timeframe="1D", start=NOW))).end is None

@@ -11,6 +11,7 @@ from typing import Any
 
 import msgspec
 
+BARS_MANY = 200                         # GetBarsMany's symbols at most
 PROTOCOL_VERSION = 3                    # 2: SubmitBracket's stop_price (stop / stop limit entries); 3: SubmitOco
 NEWS_MAX = 500                          # GetNews.limit at most
 PORT = 4102                             # the default port, paper and live alike
@@ -108,6 +109,17 @@ class GetBars(Message, tag="get_bars"):
 	limit: int = 1000                   # the newest ``limit`` bars up to ``end``
 
 
+class GetBarsMany(Message, tag="get_bars_many"):
+	"""Many symbols' historical bars in one request (2026-12-02: a whole market's daily bars took 13,000 GetBars,
+	four minutes), answered with ``BarsMany`` (same ``request_id``). Only when ``Welcome.features`` has
+	"bars_many". ``symbols``: ``BARS_MANY`` at most (more: refused); every bar from ``start`` to ``end``."""
+	request_id: int
+	symbols: list[str]
+	timeframe: str                      # as GetBars'
+	start: datetime
+	end: datetime | None = None         # None: now
+
+
 class GetAssets(Message, tag="get_assets"):
 	"""The symbols the data source has (US stocks and ETFs that trade), answered with ``Assets``. Only when the
 	gateway's ``Welcome.features`` has "assets" (older gateways do not know this message)."""
@@ -165,7 +177,7 @@ class Welcome(Message, tag="welcome"):
 	account: str                        # account number
 	# what this gateway can answer beyond the first protocol 3 (older gateways send none; older clients ignore it):
 	# "assets" (GetAssets), "snapshots" (GetSnapshots with symbols), "market_snapshot" (GetSnapshots without),
-	# "symbol_search" (SearchSymbols), "news" (GetNews)
+	# "symbol_search" (SearchSymbols), "news" (GetNews), "bars_many" (GetBarsMany)
 	features: list[str] = msgspec.field(default_factory=list)
 
 
@@ -268,6 +280,15 @@ class Bars(Message, tag="bars"):
 	text: str = ""                      # error text when the request failed (bars empty)
 	name: str = ""                      # the instrument's name, e.g. "Apple Inc. Common Stock"; "" unknown (optional:
 	                                    # older gateways leave it out, older clients ignore it)
+
+
+class BarsMany(Message, tag="bars_many"):
+	"""Answer to GetBarsMany: by symbol, oldest first. A symbol without bars in that time is left out; ``text``:
+	why the request failed (``bars`` empty)."""
+	request_id: int
+	timeframe: str
+	bars: dict[str, list[BarData]]
+	text: str = ""
 
 
 class AssetData(msgspec.Struct, array_like=True, gc=False):
@@ -380,10 +401,10 @@ class Event(Message, tag="event"):
 
 ClientMessage = (
 	Hello | SubmitBracket | SubmitOco | SubmitOrder | ReplaceOrder | CancelOrder | CancelAll | ClosePosition
-	| FlattenAll | GetBars | GetAssets | SearchSymbols | GetSnapshots | GetNews | Subscribe | Unsubscribe
+	| FlattenAll | GetBars | GetBarsMany | GetAssets | SearchSymbols | GetSnapshots | GetNews | Subscribe | Unsubscribe
 )
 GatewayMessage = (
-	Welcome | Status | Account | Position | Order | Fill | Reply | Bars | Assets | Symbols | Snapshots | News | Bar | Quote | Event
+	Welcome | Status | Account | Position | Order | Fill | Reply | Bars | BarsMany | Assets | Symbols | Snapshots | News | Bar | Quote | Event
 )
 
 _encoder = msgspec.msgpack.Encoder()

@@ -4,6 +4,12 @@ What each version brings, for users. The build writes the section of the version
 `dist/brackfast-gateway-<version>-changes.md`, next to the archives (for the website). Add a section
 `## X.Y.Z` before tagging `vX.Y.Z`; the newest comes first.
 
+## Unreleased
+
+- **Many symbols' bars at once**: clients can ask for up to 200 symbols' bars in one request (with Alpaca as
+  the data source): Brackfast Simulator's daily bars of the whole market, about 70 requests instead of 13,000.
+  Older clients are not affected.
+
 ## 0.6.1
 
 - **Massive removed** as a data source for now (`--massive`, Settings "Data source", "Use Massive" in the login
