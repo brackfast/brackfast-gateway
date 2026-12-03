@@ -43,7 +43,9 @@ environment = paper        ; paper | live (live also needs: brackfast-gateway --
 key_id =
 secret_key =
 """
-LOG_FORMAT = "%(asctime)s.%(msecs)03d | %(name)-18s | %(levelname)-7s | %(message)s"
+REMOVED_SOURCES = ("yahoo",)                # data sources taken out (Yahoo 2026-11-30): their bar cache files are
+                                            # deleted at start ("massive" stays: it comes back)
+LOG_FORMAT ="%(asctime)s.%(msecs)03d | %(name)-18s | %(levelname)-7s | %(message)s"
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -160,6 +162,8 @@ def make_core(config: AlpacaConfig, host: str | None, port: int | None, simulate
 		bar_interval=max(10, settings.bar_interval_ms) / 1000)
 	# always there, for the window's Bar Cache tab (sizes, Clear); the setting decides whether history uses it
 	cache = BarCache(settings_mod.bar_cache_folder(), max_mb=max(10, settings.bar_cache_mb), enabled=settings.bar_cache)
+	for gone in REMOVED_SOURCES:                # their files would stay in the Bar Cache tab for good
+		cache.remove(gone)
 	if host not in ("127.0.0.1", "localhost", "::1"):
 		log.warning("listening on %s: every computer that reaches port %d can trade this account", host, port)
 	if config.credentials is not None:

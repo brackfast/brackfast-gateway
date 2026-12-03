@@ -215,6 +215,20 @@ async def test_sources_listed_cleared_and_switched_off(tmp_path):
 	cache.close()
 
 
+def test_a_removed_sources_file_goes_at_start(tmp_path, monkeypatch):
+	"""Yahoo Finance was removed (2026-11-30): its old file is deleted when the gateway starts, the others stay."""
+	from brackfast_gateway.alpaca.config import AlpacaConfig
+	from brackfast_gateway.gateway import app, settings
+	for name in ("yahoo.sqlite", "yahoo.sqlite-wal", "alpaca-sip.sqlite", "ib.sqlite"):
+		(tmp_path / name).write_bytes(b"x")
+	monkeypatch.setattr(settings, "bar_cache_folder", lambda: tmp_path)
+	monkeypatch.setattr(settings, "path", lambda: tmp_path / "settings.json")
+	core = app.make_core(AlpacaConfig(environment="paper", credentials=None), None, None)
+	assert core.market.cache.sources() == ["alpaca-sip", "ib"]
+	assert not list(tmp_path.glob("yahoo*"))
+	assert core.market.cache.remove("yahoo") is False
+
+
 def test_the_folder_is_the_gateway_settings_one():
 	from brackfast_gateway import barcache
 	from brackfast_gateway.gateway import settings

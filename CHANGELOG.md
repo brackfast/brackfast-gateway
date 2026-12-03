@@ -9,6 +9,8 @@ What each version brings, for users. The build writes the section of the version
 - **Many symbols' bars at once**: clients can ask for up to 200 symbols' bars in one request (with Alpaca as
   the data source): Brackfast Simulator's daily bars of the whole market, about 70 requests instead of 13,000.
   Older clients are not affected.
+- **Bar Cache tab: Yahoo gone**: the bar cache file left from Yahoo Finance (removed in 0.6.0) is deleted when the
+  gateway starts, so it is no longer listed.
 
 ## 0.6.1
 

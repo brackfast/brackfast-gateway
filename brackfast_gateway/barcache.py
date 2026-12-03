@@ -181,13 +181,31 @@ class BarCache:
 			if remove:
 				db.close()
 				del self._files[source]
-				file = self.file(source)
-				for path in (file, file.with_name(file.name + "-wal"), file.with_name(file.name + "-shm")):
-					try:
-						path.unlink(missing_ok=True)
-					except OSError:
-						pass
+				self._unlink(source)
 		self.log.info("bar cache %s %s", source, "removed" if remove else "cleared")
+
+	def remove(self, source: str) -> bool:
+		"""The source's file deleted without opening it (a data source the gateway no longer has); True: there was
+		one. Another program that has it open keeps it until it closes it (Windows: it stays, False)."""
+		with self._lock:
+			db = self._files.pop(source, None)
+			if db is not None:
+				db.close()
+			if not self.file(source).exists():
+				return False
+			self._unlink(source)
+			gone = not self.file(source).exists()
+		if gone:
+			self.log.info("bar cache %s removed", source)
+		return gone
+
+	def _unlink(self, source: str) -> None:
+		file = self.file(source)
+		for path in (file, file.with_name(file.name + "-wal"), file.with_name(file.name + "-shm")):
+			try:
+				path.unlink(missing_ok=True)
+			except OSError:
+				pass
 
 	# -- reading / writing (in a worker thread, under the lock) -----------------------
 
