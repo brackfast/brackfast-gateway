@@ -9,7 +9,8 @@ naming the program and a contact (AGENT, RATE).
 Two sources: ``company_tickers_exchange.json`` (every listed company's ticker -> its CIK, the SEC's number; asked
 again after TICKERS_KEEP) and per company ``data.sec.gov/submissions/CIK##########.json`` (its ``sic`` and
 ``sicDescription``; about 26 KB). Only the companies of the symbols asked for (the assets that trade) are fetched,
-one request at a time at RATE, in the background: the first time some 6,000 companies, about 12 minutes; kept in
+one request at a time at RATE, in the background (the gateway asks its assets itself after the start: market.py's
+``_warm_loop``): the first time some 6,000 companies, about 12 minutes, the log saying how far; kept in
 a file (``sec-sectors.json`` beside the settings) and asked again after COMPANY_KEEP. Until a company has come its
 symbols' sector is "" (not known), as is every symbol the SEC does not list (ETFs, most foreign companies, OTC).
 Refused (403 / 429: the SEC blocks a client for a while): stopped, tried again after BACKOFF.
@@ -36,6 +37,7 @@ TICKERS_KEEP = timedelta(days=1)
 COMPANY_KEEP = timedelta(days=90)         # a company's SIC code is asked again after this (it rarely changes)
 BACKOFF = timedelta(minutes=15)           # after the SEC refused or could not be reached
 SAVE_EVERY = 200                          # companies: the file written meanwhile, so a stopped gateway keeps them
+PROGRESS_EVERY = 5                        # a line in the log every SAVE_EVERY * this companies (1,000: some 2 min)
 
 # SIC code ranges -> our sector, the first range that holds the code (so the exceptions come first)
 _RANGES: tuple[tuple[int, int, str], ...] = (
@@ -190,6 +192,24 @@ class Sectors:
 		self._wanted: set[str] = set()
 		self._not_before: datetime | None = None          # after a refusal / no connection: BACKOFF
 		self._load()
+		if enabled:                                       # (the log says where the sectors stand: asked for 2026-12-04)
+			if self.companies:
+				newest = max(v[2] for v in self.companies.values())
+				self.log.info("sectors: %d companies kept from SEC EDGAR in %s (newest read %s)", len(self.companies),
+					self.file, newest.strftime("%Y-%m-%d"))
+			else:
+				self.log.info("sectors: none kept yet (%s): read from SEC EDGAR in the background after the start, "
+					"the first time about 15 minutes", self.file)
+
+	@property
+	def busy(self) -> bool:
+		"""Reading from the SEC now."""
+		return self._task is not None and not self._task.done()
+
+	def summary(self, symbols: list[str]) -> str:
+		"""For the log: how many of these symbols have a sector."""
+		known = sum(1 for s in symbols if self.of(s)[0])
+		return f"{known} of {len(symbols)} assets (ETFs left out) have a sector, {len(self.companies)} companies kept"
 
 	# -- what the assets get --------------------------------------------------------
 
@@ -235,10 +255,12 @@ class Sectors:
 					if tickers:
 						self.tickers, self.tickers_asked = tickers, now
 						self.version += 1
+						self.log.info("sectors: SEC ticker list read: %d listed symbols", len(tickers))
 				needed = self._needed(now)
 				if needed:
-					self.log.info("sectors: %d companies to ask the SEC for (about %.0f min)", len(needed),
-						len(needed) / self.rate / 60)
+					new = sum(1 for c in needed if c not in self.companies)
+					self.log.info("sectors: reading %d companies from SEC EDGAR in the background (%d new, %d renewed), "
+						"about %.0f min", len(needed), new, len(needed) - new, len(needed) / self.rate / 60)
 				gap, last = 1.0 / self.rate, 0.0
 				for k, cik in enumerate(needed):
 					wait = last + gap - time.monotonic()
@@ -261,18 +283,25 @@ class Sectors:
 					self.version += 1
 					if (k + 1) % SAVE_EVERY == 0:
 						self._save()
+						if (k + 1) % (SAVE_EVERY * PROGRESS_EVERY) == 0:
+							left = (len(needed) - k - 1) / max(0.1, (k + 1) / (time.monotonic() - started))
+							self.log.info("sectors: %d of %d companies read (%.0f %%), about %.0f min left", k + 1,
+								len(needed), 100 * (k + 1) / len(needed), left / 60)
 		except Refused as exc:
 			self._not_before = self.clock() + BACKOFF
-			self.log.warning("sectors: the SEC refused (%s), tried again in %d min", exc, BACKOFF.seconds // 60)
+			self.log.warning("sectors: the SEC refused (%s) after %d companies, the rest in %d min", exc, fetched,
+				BACKOFF.seconds // 60)
 		except Exception as exc:
 			self._not_before = self.clock() + BACKOFF
-			self.log.warning("sectors: SEC EDGAR not read: %s", exc)
+			self.log.warning("sectors: SEC EDGAR not read (%s) after %d companies, the rest in %d min", exc, fetched,
+				BACKOFF.seconds // 60)
+		else:
+			if fetched or failed:
+				self.log.info("sectors: done: %d companies read from SEC EDGAR in %.1f min, %d failed; %s", fetched,
+					(time.monotonic() - started) / 60, failed, self.summary(sorted(self._wanted)))
 		finally:
 			if self.version != version:
 				self._save()
-			if fetched or failed:
-				self.log.info("sectors: %d companies read from the SEC, %d failed, in %.0f s", fetched, failed,
-					time.monotonic() - started)
 
 	# -- the file -------------------------------------------------------------------
 

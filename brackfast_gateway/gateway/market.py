@@ -13,7 +13,8 @@ kind from Nasdaq Trader's symbol directory, ``kinds.py``: Alpaca does not say wh
 snapshots, SNAPSHOT_CHUNK symbols a request (the whole market: every asset's). Outside the regular session each
 snapshot gets that session's last close (``SnapshotData.close``, the extended hours' change is measured against
 it), and its sector and industry from SEC EDGAR (``sectors.py``, filled in the background, kept on disk; feature
-"sectors"): Alpaca's docs do not say whether a daily bar is the regular session's, so it is the close of the last minute
+"sectors"; the gateway asks its assets itself after the start and every WARM_EVERY, so the sectors are read
+without a client asking: ``_warm_loop``): Alpaca's docs do not say whether a daily bar is the regular session's, so it is the close of the last minute
 bar up to the session's end as Alpaca's calendar has it (16:00, a half day's 13:00); kept per session.
 """
 from __future__ import annotations
@@ -48,6 +49,9 @@ MAX_BARS = 50_000
 SNAPSHOT_CHUNK = 200             # symbols per snapshot request (they go into the URL)
 SNAPSHOT_REQUESTS = 4            # snapshot requests at a time
 ASSETS_KEEP = timedelta(hours=12)    # the list of assets is asked again after this
+WARM_DELAY = 5.0                 # s after the start: the assets asked by the gateway itself (_warm_loop)
+WARM_EVERY = 6 * 3600.0          # s: and again this often, so the sectors are read without a client asking
+WARM_RETRY = 300.0               # s: after the assets failed
 NEW_YORK = ZoneInfo("America/New_York")
 PREMARKET_START = dtime(4, 0)          # New York: when the pre-market begins
 PREMARKET_FRESH = timedelta(seconds=30)  # during the pre-market a symbol's volume so far is asked again after this
@@ -168,6 +172,7 @@ class MarketRelay:
 		self._premarket: dict[datetime, dict[str, tuple[datetime, float, bool]]] = {}
 		self._started = False
 		self._flusher: asyncio.Task | None = None
+		self._warmer: asyncio.Task | None = None      # _warm_loop (only with a sectors source that asks)
 		stocks = alpaca.stocks
 		stocks.on(Trade, self._on_trade)
 		stocks.on(AlpacaQuote, self._on_quote)
@@ -187,10 +192,32 @@ class MarketRelay:
 
 	async def start(self) -> None:
 		self._flusher = asyncio.get_running_loop().create_task(self._flush_loop())
+		if self.sectors.enabled:
+			self._warmer = asyncio.get_running_loop().create_task(self._warm_loop())
+
+	async def _warm_loop(self, delay: float = WARM_DELAY) -> None:
+		"""The assets asked by the gateway itself (asked for 2026-12-04: the sectors read from the SEC at the first
+		start, not only once a client asks): WARM_DELAY after the start, then every WARM_EVERY (the assets are asked
+		of Alpaca again after ASSETS_KEEP; new companies and those older than COMPANY_KEEP go to the SEC)."""
+		await asyncio.sleep(delay)
+		while True:
+			try:
+				assets = await self.get_assets()
+				if not self.sectors.busy:                  # (reading: its own lines say how far)
+					self.log.info("sectors: up to date, %s", self.sectors.summary([a.symbol for a in assets if a.kind != "etf"]))
+				wait = WARM_EVERY
+			except asyncio.CancelledError:
+				raise
+			except Exception as exc:
+				self.log.warning("assets at start failed: %s (asked again in %.0f min)", exc, WARM_RETRY / 60)
+				wait = WARM_RETRY
+			await asyncio.sleep(wait)
 
 	async def stop(self) -> None:
 		if self._flusher is not None:
 			self._flusher.cancel()
+		if self._warmer is not None:
+			self._warmer.cancel()
 		for task in list(self._fills):
 			task.cancel()
 		if self._started:

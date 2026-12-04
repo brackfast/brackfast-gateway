@@ -144,3 +144,39 @@ async def test_disabled_asks_nothing():
 	s.want(["NVDA"])
 	await asyncio.sleep(0)
 	assert s._task is None and sec.urls == []
+
+
+async def test_read_at_start_without_a_client(caplog, tmp_path):
+	"""The gateway asks its assets itself after the start, so the sectors are read from the SEC without a client;
+	the log says where they stand (kept, reading, done, up to date)."""
+	import logging
+	caplog.set_level(logging.INFO, logger="brackfast_gateway")
+
+	async def directory(get, log):
+		return {}
+
+	sec = Sec()
+	sectors = Sectors(tmp_path / "s.json", get=sec.get, session=Session, clock=lambda: NOW, rate=1000.0,
+		log=logging.getLogger("brackfast_gateway.sectors"))
+	assert "none kept yet" in caplog.text
+	relay = MarketRelay(StubAlpaca(), publish=lambda *a: None, clock=lambda: NOW, directory=directory, sectors=sectors,
+		log=logging.getLogger("brackfast_gateway.market"))
+	warm = asyncio.get_running_loop().create_task(relay._warm_loop(delay=0))
+	for _ in range(100):
+		await asyncio.sleep(0)
+		if sectors._task is not None:
+			break
+	await sectors._task
+	assert sectors.of("S002")[0] == "health"                                  # no client asked
+	assert "reading 3 companies from SEC EDGAR" in caplog.text and "sectors: done: 3 companies" in caplog.text   # (S004: none at the SEC, read too)
+	warm.cancel()
+	# the next round: nothing to read, the log says so
+	again = asyncio.get_running_loop().create_task(relay._warm_loop(delay=0))
+	for _ in range(100):
+		await asyncio.sleep(0)
+		if "sectors: up to date" in caplog.text:
+			break
+	again.cancel()
+	assert "sectors: up to date, 2 of" in caplog.text
+	kept = Sectors(tmp_path / "s.json", get=sec.get, session=Session, log=logging.getLogger("brackfast_gateway.sectors"))
+	assert kept.of("S002")[0] == "health" and "companies kept from SEC EDGAR" in caplog.text
