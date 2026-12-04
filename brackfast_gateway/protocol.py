@@ -292,13 +292,20 @@ class BarsMany(Message, tag="bars_many"):
 
 
 class AssetData(msgspec.Struct, array_like=True, gc=False):
-	"""One asset as an array [symbol, name, exchange, short]. ``short``: whether it can be sold short, "easy" (easy to
-	borrow), "hard" (shortable, hard to borrow), "no", "" not known (the source does not say; optional: an older
-	gateway's array has three elements, an older client ignores the fourth)."""
+	"""One asset as an array [symbol, name, exchange, short, kind]. ``short``: whether it can be sold short, "easy" (easy
+	to borrow), "hard" (shortable, hard to borrow), "no", "" not known (the source does not say; optional: an older
+	gateway's array has three elements, an older client ignores the fourth). ``kind``: what security it is, one of
+	ASSET_KINDS, "" not known (optional as ``short``: an older gateway sends four elements)."""
 	symbol: str
 	name: str = ""
 	exchange: str = ""
 	short: str = ""
+	kind: str = ""
+
+
+# AssetData.kind: common / ordinary shares (a REIT's, an MLP's too), exchange-traded fund, exchange-traded note,
+# depositary shares of a foreign company, preferred shares, closed-end fund, listed debt, a SPAC's unit, warrant, right
+ASSET_KINDS = ("stock", "etf", "etn", "adr", "preferred", "fund", "note", "unit", "warrant", "right")
 
 
 class Assets(Message, tag="assets"):

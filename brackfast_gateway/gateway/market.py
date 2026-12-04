@@ -8,7 +8,8 @@ opened mid-minute showed that minute from its first trade after the subscription
 too short a range) until Alpaca's bar replaced it.
 Quotes are sent at most every ``quote_interval`` seconds per symbol (the newest one).
 History comes through the bar cache when there is one (``barcache.py``): Alpaca is asked only for what is missing.
-A screener's data (GetAssets, GetSnapshots): Alpaca's active US equities that trade (kept ASSETS_KEEP), and its
+A screener's data (GetAssets, GetSnapshots): Alpaca's active US equities that trade (kept ASSETS_KEEP; each one's
+kind from Nasdaq Trader's symbol directory, ``kinds.py``: Alpaca does not say whether it is an ETF), and its
 snapshots, SNAPSHOT_CHUNK symbols a request (the whole market: every asset's). Outside the regular session each
 snapshot gets that session's last close (``SnapshotData.close``, the extended hours' change is measured against
 it): Alpaca's docs do not say whether a daily bar is the regular session's, so it is the close of the last minute
@@ -19,9 +20,10 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import date, datetime, time as dtime, timedelta, timezone
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
 
+from . import kinds
 from ..alpaca import (
 	Bar as AlpacaBar, BarsParams, GetAssetsParams, Quote as AlpacaQuote, Snapshot, Trade, TradeData, TradesParams, UpdatedBar,
 )
@@ -132,8 +134,10 @@ class MarketRelay:
 
 	def __init__(self, alpaca: Any, *, publish: Callable[[str, str, Any], None], log: logging.Logger | None = None,
 			bar_interval: float = 0.25, quote_interval: float = 0.1, fill_delay: float = FILL_DELAY,
-			clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc), cache: BarCache | None = None) -> None:
+			clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc), cache: BarCache | None = None,
+			directory: Callable[..., Awaitable[dict[str, str]]] = kinds.directory) -> None:
 		self.alpaca = alpaca
+		self.directory = directory                # the assets' kinds: (get, log) -> symbol -> kind (tests: a stub)
 		self.cache = cache                        # historical bars kept on disk; None: every request goes to Alpaca
 		# the data source's name: the cache's file. Each feed has its own (their bars differ)
 		self.feed = getattr(alpaca, "stock_feed", "") or "iex"
@@ -263,12 +267,18 @@ class MarketRelay:
 	# -- a screener's data --------------------------------------------------------
 
 	async def get_assets(self) -> list[AssetData]:
-		"""The active US equities that trade (not OTC), by symbol; kept ASSETS_KEEP."""
+		"""The active US equities that trade (not OTC), by symbol, each with its kind (``kinds.py``: Nasdaq Trader's
+		directory, else from the name); kept ASSETS_KEEP."""
 		now = self.clock()
 		if self._assets is not None and now - self._assets[0] < ASSETS_KEEP:
 			return self._assets[1]
-		rows = await self.alpaca.trading.get_assets(GetAssetsParams(status="active", asset_class="us_equity"))
-		assets = sorted((AssetData(symbol=a.symbol, name=a.name or "", exchange=a.exchange or "", short=short_state(a)) for a in rows
+		rows, listed = await asyncio.gather(
+			self.alpaca.trading.get_assets(GetAssetsParams(status="active", asset_class="us_equity")),
+			self.directory(lambda url: kinds.http_text(url), self.log))
+		if not listed:
+			self.log.warning("asset kinds: Nasdaq Trader's directory not read, the kinds from the names alone")
+		assets = sorted((AssetData(symbol=a.symbol, name=a.name or "", exchange=a.exchange or "", short=short_state(a),
+			kind=listed.get(a.symbol) or kinds.from_name(a.name or "")) for a in rows
 			if a.tradable and (a.exchange or "") != "OTC"), key=lambda a: a.symbol)
 		for a in assets:
 			self._names.setdefault(a.symbol, a.name)

@@ -6,6 +6,10 @@ What each version brings, for users. The build writes the section of the version
 
 ## Unreleased
 
+- **Asset types**: the list of assets says what each symbol is: stock, ETF, ETN, ADR, preferred share, closed-end
+  fund, listed note, unit, warrant or right (with Alpaca as the data source, from Nasdaq Trader's daily symbol
+  directory, read when the list is asked; without it from the names). Brackfast Charts' screener can keep or leave
+  out ETFs and the others. Older clients are not affected.
 - **Many symbols' bars at once**: clients can ask for up to 200 symbols' bars in one request (with Alpaca as
   the data source): Brackfast Simulator's daily bars of the whole market, about 70 requests instead of 13,000.
   Older clients are not affected.

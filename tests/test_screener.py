@@ -92,11 +92,21 @@ class StubAlpaca:
 
 async def test_alpaca_assets_and_snapshots_in_chunks():
 	alpaca = StubAlpaca()
-	relay = MarketRelay(alpaca, publish=lambda *a: None, clock=lambda: NOW)
+	asked = []
+
+	async def directory(get, log):
+		asked.append(get)
+		return {"S002": "etf", "S004": "warrant"}
+
+	relay = MarketRelay(alpaca, publish=lambda *a: None, clock=lambda: NOW, directory=directory)
 	assets = await relay.get_assets()
 	assert len(assets) == 405 and "OTCX" not in {a.symbol for a in assets}      # tradable only, not OTC
 	by = {a.symbol: a.short for a in assets}
 	assert (by["S001"], by["S002"], by["S003"]) == ("easy", "hard", "no")      # shortable: easy / hard to borrow, or not
+	kind = {a.symbol: a.kind for a in assets}
+	assert (kind["S002"], kind["S004"], kind["S001"]) == ("etf", "warrant", "")   # the directory's; S001 "S1": not known
+	await relay.get_assets()
+	assert len(asked) == 1                                                       # kept with the assets
 	snaps, delay = await relay.get_snapshots([])
 	assert delay == "realtime" and [len(c) for c in alpaca.chunks] == [200, 200, 5]
 	assert len(snaps) == 404                                                     # S001 has no snapshot
@@ -154,6 +164,9 @@ def test_messages_round_trip():
 	assert decode_gateway(encode(Assets(request_id=1, assets=[AssetData("A", "A Corp", "NYSE", "easy")]))).assets[0].short == "easy"
 	three = msgspec.msgpack.encode({"msg": "assets", "request_id": 1, "assets": [["A", "A Corp", "NYSE"]]})
 	assert decode_gateway(three).assets[0].short == ""                          # an older gateway's asset: not known
+	four = msgspec.msgpack.encode({"msg": "assets", "request_id": 1, "assets": [["A", "A Corp", "NYSE", "easy"]]})
+	assert decode_gateway(four).assets[0].kind == ""                            # before the kind: not known
+	assert decode_gateway(encode(Assets(request_id=1, assets=[AssetData("SPY", "SPDR", "ARCA", "easy", "etf")]))).assets[0].kind == "etf"
 	assert decode_client(encode(GetSnapshots(request_id=2))).symbols == []
 	old = msgspec.msgpack.encode({"msg": "welcome", "protocol": 3, "gateway": "g", "broker": "b", "environment": "paper",
 		"account": "x"})
