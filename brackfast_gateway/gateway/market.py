@@ -12,7 +12,8 @@ A screener's data (GetAssets, GetSnapshots): Alpaca's active US equities that tr
 kind from Nasdaq Trader's symbol directory, ``kinds.py``: Alpaca does not say whether it is an ETF), and its
 snapshots, SNAPSHOT_CHUNK symbols a request (the whole market: every asset's). Outside the regular session each
 snapshot gets that session's last close (``SnapshotData.close``, the extended hours' change is measured against
-it): Alpaca's docs do not say whether a daily bar is the regular session's, so it is the close of the last minute
+it), and its sector and industry from SEC EDGAR (``sectors.py``, filled in the background, kept on disk; feature
+"sectors"): Alpaca's docs do not say whether a daily bar is the regular session's, so it is the close of the last minute
 bar up to the session's end as Alpaca's calendar has it (16:00, a half day's 13:00); kept per session.
 """
 from __future__ import annotations
@@ -24,6 +25,7 @@ from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
 
 from . import kinds
+from .sectors import Sectors
 from ..alpaca import (
 	Bar as AlpacaBar, BarsParams, GetAssetsParams, Quote as AlpacaQuote, Snapshot, Trade, TradeData, TradesParams, UpdatedBar,
 )
@@ -130,13 +132,14 @@ def snapshot_data(symbol: str, snap: Snapshot) -> SnapshotData | None:
 
 class MarketRelay:
 	provider = "Alpaca"
-	features = ("assets", "snapshots", "market_snapshot", "news", "bars_many")    # Welcome.features: what a screener can ask
+	features = ("assets", "snapshots", "market_snapshot", "news", "bars_many", "sectors")    # Welcome.features: what a screener can ask
 
 	def __init__(self, alpaca: Any, *, publish: Callable[[str, str, Any], None], log: logging.Logger | None = None,
 			bar_interval: float = 0.25, quote_interval: float = 0.1, fill_delay: float = FILL_DELAY,
 			clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc), cache: BarCache | None = None,
-			directory: Callable[..., Awaitable[dict[str, str]]] = kinds.directory) -> None:
+			directory: Callable[..., Awaitable[dict[str, str]]] = kinds.directory, sectors: Sectors | None = None) -> None:
 		self.alpaca = alpaca
+		self.sectors = sectors if sectors is not None else Sectors(None, enabled=False)   # (None: none known)
 		self.directory = directory                # the assets' kinds: (get, log) -> symbol -> kind (tests: a stub)
 		self.cache = cache                        # historical bars kept on disk; None: every request goes to Alpaca
 		# the data source's name: the cache's file. Each feed has its own (their bars differ)
@@ -158,6 +161,7 @@ class MarketRelay:
 		self._quotes: dict[str, AlpacaQuote] = {}     # newest quote not sent yet
 		self._names: dict[str, str] = {}              # symbol -> the asset's name (Bars.name), asked once
 		self._assets: tuple[datetime, list[AssetData]] | None = None     # GetAssets: (when asked, the list)
+		self._sectored: tuple[int, list[AssetData], list[AssetData]] | None = None   # (sectors' version, list, with them)
 		self._calendar: tuple[date, list[tuple[datetime, datetime]]] | None = None   # (asked on, sessions' open / close)
 		self._closes: dict[datetime, dict[str, float]] = {}     # a session's end -> its symbols' regular closes
 		# a pre-market's start -> symbol -> (when asked, its volume, final: asked after the open)
@@ -268,10 +272,26 @@ class MarketRelay:
 
 	async def get_assets(self) -> list[AssetData]:
 		"""The active US equities that trade (not OTC), by symbol, each with its kind (``kinds.py``: Nasdaq Trader's
-		directory, else from the name); kept ASSETS_KEEP."""
+		directory, else from the name) and its sector and industry as far as known (``sectors.py``); kept ASSETS_KEEP."""
 		now = self.clock()
-		if self._assets is not None and now - self._assets[0] < ASSETS_KEEP:
-			return self._assets[1]
+		if self._assets is None or now - self._assets[0] >= ASSETS_KEEP:
+			await self._ask_assets(now)
+		assets = self._assets[1]
+		self.sectors.want([a.symbol for a in assets if a.kind != "etf"])
+		return self._with_sectors(assets)
+
+	def _with_sectors(self, assets: list[AssetData]) -> list[AssetData]:
+		"""The list with each asset's sector and industry as ``sectors`` knows them now (made again when it learnt more)."""
+		version = self.sectors.version
+		if self._sectored is None or self._sectored[0] != version or self._sectored[1] is not assets:
+			out = []
+			for a in assets:
+				sector, industry = self.sectors.of(a.symbol)
+				out.append(AssetData(a.symbol, a.name, a.exchange, a.short, a.kind, sector, industry) if sector else a)
+			self._sectored = (version, assets, out)
+		return self._sectored[2]
+
+	async def _ask_assets(self, now: datetime) -> None:
 		rows, listed = await asyncio.gather(
 			self.alpaca.trading.get_assets(GetAssetsParams(status="active", asset_class="us_equity")),
 			self.directory(lambda url: kinds.http_text(url), self.log))
@@ -283,7 +303,6 @@ class MarketRelay:
 		for a in assets:
 			self._names.setdefault(a.symbol, a.name)
 		self._assets = (now, assets)
-		return assets
 
 	async def get_snapshots(self, symbols: list[str]) -> tuple[list[SnapshotData], str]:
 		"""The symbols' snapshots (none: every asset's), and how old they are: the feed's ("delayed_sip": 15

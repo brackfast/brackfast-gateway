@@ -110,6 +110,11 @@ def bar_cache_folder() -> Path:
 	return path().with_name("bar-cache")
 
 
+def sectors_file() -> Path:
+	"""Where the companies' sectors from SEC EDGAR are kept (sectors.py), next to the settings."""
+	return path().with_name("sec-sectors.json")
+
+
 def simulation_file(environment: str) -> Path:
 	"""Where the simulated account of an environment's gateway is kept (next to the settings)."""
 	return path().with_name(f"simulated-account-{environment}.json")

@@ -292,20 +292,29 @@ class BarsMany(Message, tag="bars_many"):
 
 
 class AssetData(msgspec.Struct, array_like=True, gc=False):
-	"""One asset as an array [symbol, name, exchange, short, kind]. ``short``: whether it can be sold short, "easy" (easy
+	"""One asset as an array [symbol, name, exchange, short, kind, sector, industry]. ``short``: whether it can be sold short, "easy" (easy
 	to borrow), "hard" (shortable, hard to borrow), "no", "" not known (the source does not say; optional: an older
 	gateway's array has three elements, an older client ignores the fourth). ``kind``: what security it is, one of
-	ASSET_KINDS, "" not known (optional as ``short``: an older gateway sends four elements)."""
+	ASSET_KINDS, "" not known (optional as ``short``: an older gateway sends four elements). ``sector``: one of
+	ASSET_SECTORS, ``industry``: the SEC's title of the company's SIC code ("Semiconductors & Related Devices"); ""
+	not known (optional: an older gateway sends five elements; feature "sectors")."""
 	symbol: str
 	name: str = ""
 	exchange: str = ""
 	short: str = ""
 	kind: str = ""
+	sector: str = ""
+	industry: str = ""
 
 
 # AssetData.kind: common / ordinary shares (a REIT's, an MLP's too), exchange-traded fund, exchange-traded note,
 # depositary shares of a foreign company, preferred shares, closed-end fund, listed debt, a SPAC's unit, warrant, right
 ASSET_KINDS = ("stock", "etf", "etn", "adr", "preferred", "fund", "note", "unit", "warrant", "right")
+
+# AssetData.sector: groups of SEC SIC codes, the gateway's own grouping (gateway/sectors.py); "blank_check": SPACs;
+# "other": a code in none of the groups
+ASSET_SECTORS = ("technology", "health", "financial", "real_estate", "energy", "materials", "industrial",
+	"consumer_discretionary", "consumer_staples", "communication", "utilities", "blank_check", "other")
 
 
 class Assets(Message, tag="assets"):

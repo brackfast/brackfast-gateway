@@ -106,7 +106,7 @@ class GatewayCore:
 	def __init__(self, alpaca: Alpaca | None = None, *, host: str = "127.0.0.1", port: int = 4102,
 			refresh: float = 5.0, order_poll: float = 1.0, quote_interval: float = 0.1, bar_interval: float = 0.25,
 			simulation: Simulation | None = None, bar_cache: BarCache | None = None, market: Any = None,
-			log: logging.Logger | None = None) -> None:
+			sectors: Any = None, log: logging.Logger | None = None) -> None:
 		"""``alpaca``: the account and the market data at Alpaca. ``market`` instead: another data source (an object
 		with ``MarketRelay``'s methods: a market data source of its own); it has no account, so the account is simulated."""
 		if (alpaca is None) == (market is None):
@@ -125,7 +125,7 @@ class GatewayCore:
 		self.clients: list[Client] = []
 		if market is None:
 			market = MarketRelay(alpaca, publish=self._publish_market, quote_interval=quote_interval,
-				bar_interval=bar_interval, cache=bar_cache)
+				bar_interval=bar_interval, cache=bar_cache, sectors=sectors)
 		else:
 			market.publish = self._publish_market
 			simulation = simulation or Simulation()

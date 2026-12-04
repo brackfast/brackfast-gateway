@@ -30,6 +30,7 @@ from ..protocol import PORT
 from . import redact, settings as settings_mod, updates as updates_mod
 from .barcache import BarCache
 from .core import GatewayCore
+from .sectors import Sectors
 from .sim import Simulation
 
 CONFIG_FILE = "config.cfg"
@@ -177,8 +178,9 @@ def make_core(config: AlpacaConfig, host: str | None, port: int | None, simulate
 		log.info("simulated account (%s): no order reaches Alpaca", simulation.file)
 	log.info("brackfastgw %s, %s keys, %s data, ws://%s:%d/, quotes every %d ms, forming bars every %d ms",
 		__version__, config.environment, feed, host, port, settings.quote_interval_ms, settings.bar_interval_ms)
+	sectors = Sectors(settings_mod.sectors_file())     # the assets' sectors from SEC EDGAR, kept beside the settings
 	return GatewayCore(Alpaca(config, stock_feed=feed), host=host, port=port, simulation=simulation, bar_cache=cache,
-		**intervals)
+		sectors=sectors, **intervals)
 
 
 def main(argv: list[str] | None = None) -> int:

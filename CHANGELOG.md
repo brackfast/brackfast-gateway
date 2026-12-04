@@ -6,6 +6,11 @@ What each version brings, for users. The build writes the section of the version
 
 ## Unreleased
 
+- **Sectors and industries**: the list of assets gives each company's sector (technology, health care, financial,
+  energy ... and blank checks for SPACs) and its industry ("Semiconductors & Related Devices"), from the industry
+  codes (SIC) the SEC keeps for every company that files with it. Read in the background, the first time for some
+  15 minutes, then kept beside the settings (`sec-sectors.json`) and renewed after 90 days; ETFs and companies the
+  SEC does not list have none. Brackfast Charts' screener can keep chosen sectors. Older clients are not affected.
 - **Asset types**: the list of assets says what each symbol is: stock, ETF, ETN, ADR, preferred share, closed-end
   fund, listed note, unit, warrant or right (with Alpaca as the data source, from Nasdaq Trader's daily symbol
   directory, read when the list is asked; without it from the names). Brackfast Charts' screener can keep or leave
