@@ -51,6 +51,7 @@ SNAPSHOT_REQUESTS = 4            # snapshot requests at a time
 ASSETS_KEEP = timedelta(hours=12)    # the list of assets is asked again after this
 WARM_DELAY = 5.0                 # s after the start: the assets asked by the gateway itself (_warm_loop)
 WARM_EVERY = 6 * 3600.0          # s: and again this often, so the sectors are read without a client asking
+WARM_TICK = 30 * 60.0            # s: the SEC asked for new earnings reports this often (sectors.EARN_SCAN) in between
 WARM_RETRY = 300.0               # s: after the assets failed
 NEW_YORK = ZoneInfo("America/New_York")
 PREMARKET_START = dtime(4, 0)          # New York: when the pre-market begins
@@ -136,7 +137,7 @@ def snapshot_data(symbol: str, snap: Snapshot) -> SnapshotData | None:
 
 class MarketRelay:
 	provider = "Alpaca"
-	features = ("assets", "snapshots", "market_snapshot", "news", "bars_many", "sectors")    # Welcome.features: what a screener can ask
+	features = ("assets", "snapshots", "market_snapshot", "news", "bars_many", "sectors", "earnings")    # Welcome.features: what a screener can ask
 
 	def __init__(self, alpaca: Any, *, publish: Callable[[str, str, Any], None], log: logging.Logger | None = None,
 			bar_interval: float = 0.25, quote_interval: float = 0.1, fill_delay: float = FILL_DELAY,
@@ -198,14 +199,17 @@ class MarketRelay:
 	async def _warm_loop(self, delay: float = WARM_DELAY) -> None:
 		"""The assets asked by the gateway itself (asked for 2026-12-04: the sectors read from the SEC at the first
 		start, not only once a client asks): WARM_DELAY after the start, then every WARM_EVERY (the assets are asked
-		of Alpaca again after ASSETS_KEEP; new companies and those older than COMPANY_KEEP go to the SEC)."""
+		of Alpaca again after ASSETS_KEEP; new companies and those older than COMPANY_KEEP go to the SEC); every WARM_TICK
+		in between, so new earnings reports are looked for (the assets then kept, nothing asked of Alpaca)."""
 		await asyncio.sleep(delay)
+		logged = -WARM_EVERY
 		while True:
 			try:
 				assets = await self.get_assets()
-				if not self.sectors.busy:                  # (reading: its own lines say how far)
+				if not self.sectors.busy and asyncio.get_running_loop().time() - logged >= WARM_EVERY:   # (reading: its own lines)
 					self.log.info("sectors: up to date, %s", self.sectors.summary([a.symbol for a in assets if a.kind != "etf"]))
-				wait = WARM_EVERY
+					logged = asyncio.get_running_loop().time()
+				wait = WARM_TICK
 			except asyncio.CancelledError:
 				raise
 			except Exception as exc:

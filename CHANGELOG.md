@@ -6,6 +6,13 @@ What each version brings, for users. The build writes the section of the version
 
 ## Unreleased
 
+- **Earnings reports**: clients can ask for each company's earnings reports of the last ten years (the forms 8-K
+  with item 2.02 at SEC EDGAR, with the time the SEC accepted them, so before the open or after the close can be
+  told; older ones of companies filing very much, banks for instance, with their date only). Read with the sectors,
+  in the background, and every 30 minutes the new ones. A gateway that kept sectors before reads every company once
+  more (some 20 minutes). Brackfast Charts' screener uses them. Older clients are not affected.
+- **Cache tab** (was Bar Cache): beside the bars kept per data source, what was read from SEC EDGAR (companies,
+  earnings reports, the file's size; Clear reads them anew) and the asset kinds from Nasdaq Trader's directory.
 - **Sectors and industries**: the list of assets gives each company's sector (technology, health care, financial,
   energy ... and blank checks for SPACs) and its industry ("Semiconductors & Related Devices"), from the industry
   codes (SIC) the SEC keeps for every company that files with it. Read in the background from the gateway's start

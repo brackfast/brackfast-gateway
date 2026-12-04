@@ -117,20 +117,25 @@ The settings are stored in:
 They hold no API keys.
 
 
-BAR CACHE
----------
+CACHE
+-----
 
 The gateway keeps the historical bars it has fetched on disk, so a chart opened again gets its
 history at once and Alpaca is asked only for the newest bars. Settings, "Keep historical bars on
 disk" switches it off; "At most ... MB per data source" limits its size (the bars used longest ago
-go first). Each data feed (iex, sip, delayed_sip) has a file of its own. The Bar Cache tab of the
+go first). Each data feed (iex, sip, delayed_sip) has a file of its own. The Cache tab of the
 gateway's window (next to Clients and Log) lists them with their sizes; Clear empties one, Clear
-All every one. The files are in:
+All Bars every one. The files are in:
 
     Windows:  %APPDATA%\brackfastgw\bar-cache
     Linux:    ~/.config/brackfastgw/bar-cache/
 
 The files hold market data only and can be deleted at any time.
+
+The same tab lists what the gateway reads from SEC EDGAR for screeners: each company's sector and its
+earnings reports of the last ten years (`sec-sectors.json` beside the settings; read in the background,
+the first time some 20 minutes; Clear reads it anew), and the asset kinds (stock, ETF ...) from Nasdaq
+Trader's symbol directory, kept in memory only.
 
 
 SIMULATED ACCOUNT

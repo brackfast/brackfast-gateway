@@ -40,6 +40,8 @@ class Sec:
 		self.urls.append(url)
 		if url == sectors_mod.TICKERS_URL:
 			return TICKERS
+		if url.startswith(sectors_mod.EFTS_URL):
+			return {"hits": {"total": {"value": 0}, "hits": []}}
 		if self.refuse_after is not None and len(self.urls) > self.refuse_after + 1:
 			raise Refused("403 Forbidden")
 		cik = int(url.rsplit("CIK", 1)[1].split(".")[0])
@@ -95,7 +97,8 @@ async def test_filled_in_the_background_and_kept(tmp_path):
 	later = make(sec2, file, clock=lambda: NOW + sectors_mod.COMPANY_KEEP + timedelta(hours=1))
 	later.want(["NVDA"])
 	await later._task
-	assert sec2.urls == [sectors_mod.TICKERS_URL, sectors_mod.COMPANY_URL.format(cik=1045810)]
+	assert [u for u in sec2.urls if not u.startswith(sectors_mod.EFTS_URL)] == [sectors_mod.TICKERS_URL,
+		sectors_mod.COMPANY_URL.format(cik=1045810)]
 
 
 async def test_refused_waits_and_keeps_what_came(tmp_path):
@@ -180,3 +183,155 @@ async def test_read_at_start_without_a_client(caplog, tmp_path):
 	assert "sectors: up to date, 2 of" in caplog.text
 	kept = Sectors(tmp_path / "s.json", get=sec.get, session=Session, log=logging.getLogger("brackfast_gateway.sectors"))
 	assert kept.of("S002")[0] == "health" and "companies kept from SEC EDGAR" in caplog.text
+
+
+# -- earnings reports (8-K item 2.02) ---------------------------------------------
+
+def filings(*rows):
+	"""A submissions table: rows (form, items, acceptance UTC, accession, date filed)."""
+	return {"form": [r[0] for r in rows], "items": [r[1] for r in rows], "acceptanceDateTime": [r[2] for r in rows],
+		"accessionNumber": [r[3] for r in rows], "filingDate": [r[4] for r in rows]}
+
+
+def test_reports_read_from_a_companys_filings():
+	table = filings(("8-K", "2.02,9.01", "2026-11-02T21:30:23.000Z", "a1", "2026-11-02"),
+		("8-K", "5.02", "2026-10-01T12:00:00.000Z", "a2", "2026-10-01"),
+		("8-K/A", "2.02", "2026-08-01T12:00:00.000Z", "a3", "2026-08-01"),
+		("8-K", "2.02", "2026-07-14T10:30:00.000Z", "a4", "2026-07-14"),
+		("10-Q", "", "2026-07-31T20:00:00.000Z", "a5", "2026-07-31"),
+		("8-K", "2.02", "", "a6", "2026-04-14"))
+	assert sectors_mod.earnings_reports(table) == [("2026-11-02 16:30", "a1"), ("2026-07-14 06:30", "a4"),
+		("2026-04-14", "a6")]                                                     # (EST / EDT; no time: the date)
+	assert sectors_mod.ny_text("2026-01-15T14:00:00Z") == "2026-01-15 09:00" and sectors_mod.ny_text("x") == ""
+	recent = {"filings": {"recent": {"filingDate": ["2026-01-02", "2020-05-01"]}, "files": [
+		{"name": "p1.json", "filingFrom": "2015-01-01", "filingTo": "2020-04-30"},
+		{"name": "p2.json", "filingFrom": "2010-01-01", "filingTo": "2014-12-31"}]}}
+	assert sectors_mod.older_pages(recent, "2016-12-01") == ["p1.json"]
+	assert sectors_mod.older_pages(recent, "2020-06-01") == []                 # the recent ones reach back far enough
+	many = {"filings": {"recent": {"filingDate": ["2026-01-02"]}, "files": [{"name": f"p{k}", "filingTo": "2026-01-01"}
+		for k in range(sectors_mod.MAX_PAGES + 1)]}}
+	assert sectors_mod.older_pages(many, "2016-12-01") is None                 # too many: the full-text search
+	answer = {"hits": {"total": {"value": 3}, "hits": [
+		{"_id": "0001-26-1:x.htm", "_source": {"form": "8-K", "items": ["2.02", "9.01"], "ciks": ["0000000002"],
+			"file_date": "2026-12-03"}},
+		{"_source": {"form": "8-K", "items": ["5.02"], "ciks": ["0000000003"], "adsh": "z", "file_date": "2026-12-03"}},
+		{"_source": {"form": "8-K/A", "items": ["2.02"], "ciks": ["0000000003"], "adsh": "y", "file_date": "2026-12-03"}}]}}
+	assert sectors_mod.efts_reports(answer) == ([(2, "2026-12-03", "0001-26-1")], 3)
+	url = sectors_mod.efts_url(datetime(2026, 12, 1).date(), datetime(2026, 12, 4).date(), 100, cik=2)
+	assert "forms=8-K" in url and "startdt=2026-12-01" in url and "ciks=0000000002" in url and "from=100" in url
+
+
+class EarnSec(Sec):
+	"""Companies with filings: S002 a few reports in its recent ones and an older page, NVDA (1045810) so many
+	filings that its older reports come from the full-text search; the search's newest 8-Ks in ``new``."""
+
+	def __init__(self):
+		super().__init__()
+		self.new: list[dict] = []
+		self.fail_efts = 0                                                    # 500s before an answer
+
+	async def get(self, session, url):
+		if url.startswith(sectors_mod.EFTS_URL):
+			self.urls.append(url)
+			if self.fail_efts:
+				self.fail_efts -= 1
+				raise SimpleNamespace_error(500)
+			if "ciks=0001045810" in url:
+				return {"hits": {"total": {"value": 1}, "hits": [{"_source": {"form": "8-K", "items": ["2.02"],
+					"ciks": ["0001045810"], "adsh": "n-old", "file_date": "2019-05-16"}}]}}
+			return {"hits": {"total": {"value": len(self.new)}, "hits": self.new}}
+		if url.startswith(sectors_mod.PAGE_URL.format(name="")) and not url.endswith(tuple(f"{c:010d}.json" for c in (2, 1045810))):
+			self.urls.append(url)
+			return filings(("8-K", "2.02", "2018-02-01T13:00:00.000Z", "s-old", "2018-02-01"))
+		data = await super().get(session, url)
+		if isinstance(data, dict) and "sic" in data:
+			cik = int(data["cik"])
+			if cik == 2:
+				rows = [("8-K", "2.02", "2026-11-05T12:00:00.000Z", "s-1", "2026-11-05")] + [
+					("8-K", "2.02", "2026-12-03T21:05:00.000Z", "s-2", "2026-12-03")] * (len(self.new) > 0)
+				data["filings"] = {"recent": filings(*rows[::-1]), "files": [{"name": "CIK0000000002-submissions-001.json",
+					"filingFrom": "2010-01-01", "filingTo": "2020-01-01"}]}
+			if cik == 1045810:
+				data["filings"] = {"recent": filings(("8-K", "2.02", "2026-11-17T21:20:00.000Z", "n-1", "2026-11-17")),
+					"files": [{"name": f"n{k}", "filingTo": "2026-01-01"} for k in range(5)]}
+		return data
+
+
+class SimpleNamespace_error(Exception):
+	def __init__(self, status):
+		super().__init__(f"{status} Internal Server Error")
+		self.status = status
+
+
+async def test_earnings_reports_kept_and_found_anew(tmp_path, monkeypatch):
+	monkeypatch.setattr(sectors_mod, "RETRY_PAUSE", 0.0)
+	now = [NOW]
+	sec = EarnSec()
+	file = tmp_path / "s.json"
+	s = Sectors(file, get=sec.get, session=Session, clock=lambda: now[0], rate=1000.0)
+	s.want(["S002", "NVDA", "S004"])
+	await s._task
+	assert s.earnings(["S002", "NVDA", "S004", "NOPE"]) == {
+		"S002": ["2018-02-01 08:00", "2026-11-05 07:00"],                          # an older page's, the recent one's
+		"NVDA": ["2019-05-16", "2026-11-17 16:20"],                                # the search's: the date alone
+		"S004": []}                                                                # (no company at the SEC: none)
+	assert s.scanned == NOW and s.report_count() == 4
+	assert sorted(s.earnings([])) == ["NVDA", "NVDA2", "S002", "S004"]           # every symbol read
+	# the next look: a new 2.02 of S002 found by the full-text search (once after two 500s): S002 read again
+	sec.new = [{"_source": {"form": "8-K", "items": ["2.02"], "ciks": ["0000000002"], "adsh": "s-2",
+		"file_date": "2026-12-03"}}]
+	sec.fail_efts = 2
+	sec.urls.clear()
+	now[0] = NOW + sectors_mod.EARN_SCAN
+	s.want(["S002", "NVDA", "S004"])
+	await s._task
+	assert s.earnings(["S002"])["S002"] == ["2018-02-01 08:00", "2026-11-05 07:00", "2026-12-03 16:05"]
+	assert sum(u.startswith(sectors_mod.EFTS_URL) for u in sec.urls) == 3
+	assert [u for u in sec.urls if "CIK" in u] == [sectors_mod.COMPANY_URL.format(cik=2)]   # (its older ones kept)
+	# kept in the file
+	again = Sectors(file, get=sec.get, session=Session, clock=lambda: now[0])
+	assert again.earnings(["S002", "NVDA"]) == s.earnings(["S002", "NVDA"]) and again.scanned == now[0]
+	# Clear: forgotten, the file gone
+	again.clear()
+	assert again.earnings([]) == {} and not file.exists()
+
+
+async def test_a_file_from_before_the_earnings_reads_every_company_again(tmp_path):
+	file = tmp_path / "s.json"
+	sec = Sec()
+	s = make(sec, file)
+	s.want(["NVDA", "S002"])
+	await s._task
+	import json
+	data = json.loads(file.read_text())
+	del data["reports"]
+	file.write_text(json.dumps(data))
+	sec2 = Sec()
+	old = make(sec2, file)
+	assert old.of("NVDA")[0] == "technology" and old.earnings(["NVDA"]) == {}
+	old.want(["NVDA", "S002"])
+	await old._task
+	assert sorted(u for u in sec2.urls if "CIK" in u) == [sectors_mod.COMPANY_URL.format(cik=2),
+		sectors_mod.COMPANY_URL.format(cik=1045810)]
+
+
+async def test_the_gateway_answers_earnings():
+	from types import SimpleNamespace
+	from brackfast_gateway.gateway.core import GatewayCore
+	from brackfast_gateway.protocol import Earnings, GetEarnings, decode_client
+	sent = []
+	client = SimpleNamespace(send=sent.append)
+	sectors = SimpleNamespace(earnings=lambda symbols: {s: ["2026-11-02 16:30"] for s in symbols or ["ALL"]})
+	core = SimpleNamespace(market=SimpleNamespace(provider="Alpaca", features=("earnings",), sectors=sectors))
+	GatewayCore._get_earnings(core, GetEarnings(request_id=1, symbols=["aapl", "not a symbol!"]), client)
+	assert sent[-1].request_id == 1 and sent[-1].earnings == {"AAPL": ["2026-11-02 16:30"]} and not sent[-1].text
+	GatewayCore._get_earnings(core, GetEarnings(request_id=2, symbols=[]), client)
+	assert sent[-1].earnings == {"ALL": ["2026-11-02 16:30"]}
+	core.market.features = ()
+	GatewayCore._get_earnings(core, GetEarnings(request_id=3, symbols=["AAPL"]), client)
+	assert sent[-1].text == "Alpaca: no earnings reports" and sent[-1].earnings == {}
+	assert "earnings" in MarketRelay.features
+	assert b"symbols" in encode(GetEarnings(request_id=4, symbols=[]))
+	assert decode_client(encode(GetEarnings(request_id=4, symbols=["A"]))).symbols == ["A"]
+	back = decode_gateway(encode(Earnings(request_id=4, earnings={"A": ["2026-11-02 16:30", "2019-05-16"]})))
+	assert back.earnings == {"A": ["2026-11-02 16:30", "2019-05-16"]}

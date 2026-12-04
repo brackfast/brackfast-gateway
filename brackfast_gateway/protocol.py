@@ -154,6 +154,13 @@ class GetNews(Message, tag="get_news"):
 	start: datetime | None = None
 
 
+class GetEarnings(Message, tag="get_earnings"):
+	"""The companies' earnings reports (forms 8-K with item 2.02 at SEC EDGAR) of ``symbols`` (empty: every symbol
+	known), answered with ``Earnings``. Only when ``Welcome.features`` has "earnings"."""
+	request_id: int
+	symbols: list[str]                  # required, so that [] is sent too
+
+
 class Subscribe(Message, tag="subscribe"):
 	"""Live data for symbols: ``Quote`` and / or ``Bar`` (1m, forming and complete)."""
 	symbols: list[str]
@@ -177,7 +184,7 @@ class Welcome(Message, tag="welcome"):
 	account: str                        # account number
 	# what this gateway can answer beyond the first protocol 3 (older gateways send none; older clients ignore it):
 	# "assets" (GetAssets), "snapshots" (GetSnapshots with symbols), "market_snapshot" (GetSnapshots without),
-	# "symbol_search" (SearchSymbols), "news" (GetNews), "bars_many" (GetBarsMany)
+	# "symbol_search" (SearchSymbols), "news" (GetNews), "bars_many" (GetBarsMany), "earnings" (GetEarnings)
 	features: list[str] = msgspec.field(default_factory=list)
 
 
@@ -386,6 +393,17 @@ class News(Message, tag="news"):
 	text: str = ""                      # error text when the request failed (items empty)
 
 
+class Earnings(Message, tag="earnings"):
+	"""Answer to GetEarnings: per symbol its company's earnings reports of the last ten years, oldest first, each
+	when the SEC accepted it in New York's time, "2026-11-02 16:30", or the date alone where the time is not known
+	("2019-04-12"); a symbol whose company has not been read yet (or that the SEC does not list) is left out, one
+	read without reports has []. The first time the gateway reads them in the background over some minutes: a
+	later request has more."""
+	request_id: int
+	earnings: dict[str, list[str]] = msgspec.field(default_factory=dict)
+	text: str = ""                      # error text when the request failed
+
+
 class Bar(Message, tag="bar"):
 	"""Live 1m bar: forming (complete False, sent again as it changes) or complete."""
 	symbol: str
@@ -417,10 +435,10 @@ class Event(Message, tag="event"):
 
 ClientMessage = (
 	Hello | SubmitBracket | SubmitOco | SubmitOrder | ReplaceOrder | CancelOrder | CancelAll | ClosePosition
-	| FlattenAll | GetBars | GetBarsMany | GetAssets | SearchSymbols | GetSnapshots | GetNews | Subscribe | Unsubscribe
+	| FlattenAll | GetBars | GetBarsMany | GetAssets | SearchSymbols | GetSnapshots | GetNews | GetEarnings | Subscribe | Unsubscribe
 )
 GatewayMessage = (
-	Welcome | Status | Account | Position | Order | Fill | Reply | Bars | BarsMany | Assets | Symbols | Snapshots | News | Bar | Quote | Event
+	Welcome | Status | Account | Position | Order | Fill | Reply | Bars | BarsMany | Assets | Symbols | Snapshots | News | Earnings | Bar | Quote | Event
 )
 
 _encoder = msgspec.msgpack.Encoder()

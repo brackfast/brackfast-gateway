@@ -391,7 +391,7 @@ class GatewayWindow:
 			# before: the frame's edge now)
 			imgui.begin_child("tabs_frame", imgui.ImVec2(0, 0), imgui.ChildFlags_.borders)
 			if imgui.begin_tab_bar("tabs"):
-				for name, draw in (("Clients", self._clients), ("Log", self._log), ("Bar Cache", self._bar_cache)):
+				for name, draw in (("Clients", self._clients), ("Log", self._log), ("Cache", self._cache)):
 					if imgui.begin_tab_item(name)[0]:
 						draw(snap)
 						imgui.end_tab_item()
@@ -975,46 +975,72 @@ class GatewayWindow:
 			imgui.table_next_column(); imgui.text(_ny(since, "%m-%d %H:%M:%S"))
 		imgui.end_table()
 
-	def _bar_cache(self, snap: Snapshot) -> None:
-		"""The bar cache's files, one per data source: its size, Clear; under them Clear All and where they are."""
+	def _cache(self, snap: Snapshot) -> None:
+		"""What the gateway keeps (asked for 2026-12-04; the Bar Cache tab before): a row per source, what of it is kept,
+		its size, Clear: the bars per data source (on disk), SEC EDGAR's sectors and earnings reports (on disk), the
+		assets' kinds from Nasdaq Trader (in memory). Under them Clear All Bars and the total."""
 		core = self.launcher.core
 		if not snap.bar_cache_on:
-			imgui.text_colored(YELLOW, "The bar cache is off (Settings): history comes from Alpaca each time.")
-		if not snap.bar_caches:
-			imgui.text_colored(GREY, "No bars are kept on disk yet.")
-			return
+			imgui.text_colored(YELLOW, "Keeping bars is off (Settings): history comes from the data source each time.")
 		pad = imgui.get_style().cell_padding
 		imgui.push_style_var(imgui.StyleVar_.cell_padding, imgui.ImVec2(pad.x + 6, pad.y + 2))
-		opened = imgui.begin_table("bar_caches", 3, imgui.TableFlags_.borders_inner_h
-			| imgui.TableFlags_.pad_outer_x)
+		opened = imgui.begin_table("caches", 4, imgui.TableFlags_.borders_inner_h | imgui.TableFlags_.pad_outer_x)
 		imgui.pop_style_var()
 		if opened:
-			imgui.table_setup_column("Data source", imgui.TableColumnFlags_.width_stretch)
+			imgui.table_setup_column("Source", imgui.TableColumnFlags_.width_fixed, imgui.get_font_size() * 7)
+			imgui.table_setup_column("Kept", imgui.TableColumnFlags_.width_stretch)
 			imgui.table_setup_column("Size", imgui.TableColumnFlags_.width_fixed, imgui.get_font_size() * 6)
 			imgui.table_setup_column("", imgui.TableColumnFlags_.width_fixed, imgui.get_font_size() * 4)
 			imgui.table_headers_row()
-			for source, size, in_use in snap.bar_caches:
+
+			def row(source: str, kept: str, size: str, tip: str = "") -> None:
 				imgui.table_next_row()
 				imgui.table_next_column()
 				imgui.align_text_to_frame_padding()
 				imgui.text(source)
-				if in_use:
-					imgui.same_line()
-					imgui.text_colored(GREY, "(this gateway's)")
 				imgui.table_next_column()
-				imgui.text(f"{size / 1e6:,.1f} MB")
+				imgui.align_text_to_frame_padding()
+				imgui.text_wrapped(kept)                # (the window is narrow: a second line)
+				if tip and imgui.is_item_hovered():
+					imgui.set_tooltip(tip)
 				imgui.table_next_column()
+				imgui.align_text_to_frame_padding()
+				imgui.text_colored(GREY, size) if size == "in memory" else imgui.text(size)
+				imgui.table_next_column()
+
+			for source, size, in_use in snap.bar_caches:
+				row(source, "Historical bars" + (" (this gateway's)" if in_use else ""), f"{size / 1e6:,.1f} MB",
+					snap.bar_cache_folder)
 				if look.button(f"Clear##{source}"):
-					self._ask(f"Clear the bar cache of {source}?", "Its bars are removed from the disk; charts ask the "
+					self._ask(f"Clear the bars kept of {source}?", "Its bars are removed from the disk; charts ask the "
 						"data source for their history again.", lambda s=source: core.call(core.clear_bar_cache, s))
+			if not snap.bar_caches:
+				row("Bars", "No bars are kept on disk yet.", "")
+			if snap.sec is not None:
+				companies, reports, size, busy, file = snap.sec
+				kept = (f"{companies:,} companies' sectors, {reports:,} earnings reports" if companies
+					else "Nothing read yet") + (" (reading ...)" if busy else "")
+				row("SEC EDGAR", kept, f"{size / 1e6:,.1f} MB", "Each company's industry (SIC code) and its earnings "
+					f"reports (8-K item 2.02) of the last ten years; renewed in the background\n{file}")
+				if look.button("Clear##sec"):
+					self._ask("Clear what was read from SEC EDGAR?", "The companies' sectors and earnings reports are "
+						"forgotten and read again in the background (some 20 minutes; meanwhile they are missing).",
+						lambda: core.call(core.clear_sec))
+			if snap.directory is not None:
+				count, known, when = snap.directory
+				row("Nasdaq Trader", f"{known:,} of {count:,} assets' kinds (stock, ETF ...), read "
+					f"{_ny(when, '%m-%d %H:%M')}", "in memory", "Nasdaq Trader's symbol directory, read with the assets "
+					"(again after 12 hours); a symbol it does not list: its kind from the name")
 			imgui.end_table()
+		if not snap.bar_caches:
+			return
 		imgui.spacing()
-		if look.button("Clear All"):
-			self._ask("Clear the whole bar cache?", "The bars of every data source are removed from the disk.",
+		if look.button("Clear All Bars"):
+			self._ask("Clear all bars kept?", "The bars of every data source are removed from the disk.",
 				lambda: core.call(core.clear_bar_cache))
 		imgui.same_line()
-		total = sum(size for _s, size, _u in snap.bar_caches)
-		imgui.text_colored(GREY, f"{total / 1e6:,.1f} MB total")
+		total = sum(size for _s, size, _u in snap.bar_caches) + (snap.sec[2] if snap.sec is not None else 0)
+		imgui.text_colored(GREY, f"{total / 1e6:,.1f} MB on disk")
 		if imgui.is_item_hovered():                  # the folder is too long for the window
 			imgui.set_tooltip(snap.bar_cache_folder)
 

@@ -20,8 +20,8 @@ from aiohttp import web
 from .. import __version__
 from ..alpaca import Alpaca
 from ..protocol import (
-	BARS_MANY, FINAL, NEWS_MAX, PROTOCOL_VERSION, Account, Assets, BarsMany, CancelAll, CancelOrder, ClosePosition, Event, FlattenAll, GetAssets,
-	GetBars, GetBarsMany, GetNews, GetSnapshots, Hello, Message, News, Order, Position, ReplaceOrder, Reply, SearchSymbols, Snapshots, Status,
+	BARS_MANY, FINAL, NEWS_MAX, PROTOCOL_VERSION, Account, Assets, BarsMany, CancelAll, CancelOrder, ClosePosition, Earnings, Event, FlattenAll,
+	GetAssets, GetBars, GetBarsMany, GetEarnings, GetNews, GetSnapshots, Hello, Message, News, Order, Position, ReplaceOrder, Reply, SearchSymbols, Snapshots, Status,
 	SubmitBracket, SubmitOco, SubmitOrder, Subscribe, Symbols, Unsubscribe, Welcome, decode_client, encode,
 )
 from ..search import AssetSearch
@@ -96,6 +96,14 @@ class Snapshot:
 		self.bar_cache_on = cache is not None and cache.enabled
 		self.bar_cache_folder = str(cache.folder) if cache is not None else ""
 		self.bar_caches = [(s, cache.size(s), s == core.market.source) for s in cache.sources()] if cache is not None else []
+		# the Cache tab's other sources (asked for 2026-12-04): what was read from SEC EDGAR, kept on disk, and the
+		# assets' kinds from Nasdaq Trader's directory, in memory
+		sectors = getattr(core.market, "sectors", None)
+		self.sec = ((len(sectors.companies), sectors.report_count(), sectors.file_size(), sectors.busy,
+			str(sectors.file or "")) if sectors is not None and sectors.enabled else None)
+		assets = getattr(core.market, "_assets", None)
+		self.directory = ((len(assets[1]), sum(1 for a in assets[1] if a.kind), assets[0])
+			if assets is not None else None)
 		self.clients = [(c.name, c.peer, c.connected_at, len(c.quotes | c.bars)) for c in core.clients]
 		self.positions = sorted(core.positions.values(), key=lambda p: p.symbol)
 		self.orders = sorted(core.broker.orders.values(), key=lambda o: o.created_at or _now(), reverse=True)
@@ -431,6 +439,8 @@ class GatewayCore:
 				self._spawn(self._get_snapshots(cmd, client))
 			case GetNews():
 				self._spawn(self._get_news(cmd, client))
+			case GetEarnings():
+				self._get_earnings(cmd, client)
 			case Subscribe():
 				symbols = [s.upper() for s in cmd.symbols if SYMBOL_RE.match(s.upper())]
 				quotes = [s for s in symbols if cmd.quotes and s not in client.quotes]
@@ -735,6 +745,22 @@ class GatewayCore:
 			client.send(News(request_id=cmd.request_id, text=str(exc)))
 			return
 		client.send(News(request_id=cmd.request_id, items=items))
+
+	def _get_earnings(self, cmd: GetEarnings, client: Client) -> None:
+		"""The companies' earnings reports as far as read from SEC EDGAR (sectors.py)."""
+		sectors = getattr(self.market, "sectors", None)
+		if sectors is None or "earnings" not in getattr(self.market, "features", ()):
+			client.send(Earnings(request_id=cmd.request_id, text=f"{self.market.provider}: no earnings reports"))
+			return
+		symbols = [s.upper() for s in cmd.symbols if SYMBOL_RE.match(s.upper())]
+		client.send(Earnings(request_id=cmd.request_id, earnings=sectors.earnings(symbols)))
+
+	async def clear_sec(self) -> None:
+		"""What was read from SEC EDGAR (sectors, earnings reports) forgotten, the file removed: read anew."""
+		sectors = getattr(self.market, "sectors", None)
+		if sectors is not None:
+			sectors.clear()
+			self.event("info", "SEC EDGAR data cleared: read again in the background")
 
 	async def clear_bar_cache(self, source: str = "") -> None:
 		"""The bars kept on disk for a data source removed ("": every source). This gateway's own source keeps its
