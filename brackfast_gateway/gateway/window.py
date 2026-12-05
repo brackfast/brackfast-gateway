@@ -1017,12 +1017,11 @@ class GatewayWindow:
 			if not snap.bar_caches:
 				row("Bars", "No bars are kept on disk yet.", "")
 			if snap.sec is not None:
-				companies, reports, size, busy, file, (read, _total, results), texts = snap.sec
+				companies, reports, size, _busy, file, (read, _total, results), texts = snap.sec
 				kept = (f"{companies:,} companies' sectors, {reports:,} earnings reports, {results:,} of them results"
 					if companies else "Nothing read yet")
 				if companies and read < reports:
 					kept += f"; their texts {texts}"
-				kept += " (reading ...)" if busy else ""
 				row("SEC EDGAR", kept, f"{size / 1e6:,.1f} MB", "Each company's industry (SIC code) and its earnings "
 					"reports (8-K item 2.02) of the last ten years; renewed in the background. Each report's text is "
 					"read to send only results (not Tesla's deliveries, slides, a trust's distribution ...): the "
