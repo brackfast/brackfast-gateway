@@ -1017,11 +1017,17 @@ class GatewayWindow:
 			if not snap.bar_caches:
 				row("Bars", "No bars are kept on disk yet.", "")
 			if snap.sec is not None:
-				companies, reports, size, busy, file = snap.sec
-				kept = (f"{companies:,} companies' sectors, {reports:,} earnings reports" if companies
-					else "Nothing read yet") + (" (reading ...)" if busy else "")
+				companies, reports, size, busy, file, (read, _total, results), texts = snap.sec
+				kept = (f"{companies:,} companies' sectors, {reports:,} earnings reports, {results:,} of them results"
+					if companies else "Nothing read yet")
+				if companies and read < reports:
+					kept += f"; their texts {texts}"
+				kept += " (reading ...)" if busy else ""
 				row("SEC EDGAR", kept, f"{size / 1e6:,.1f} MB", "Each company's industry (SIC code) and its earnings "
-					f"reports (8-K item 2.02) of the last ten years; renewed in the background\n{file}")
+					"reports (8-K item 2.02) of the last ten years; renewed in the background. Each report's text is "
+					"read to send only results (not Tesla's deliveries, slides, a trust's distribution ...): the "
+					"percentage says how far; one not read yet is sent as before"
+					f"\n{file}")
 				if look.button("Clear##sec"):
 					self._ask("Clear what was read from SEC EDGAR?", "The companies' sectors and earnings reports are "
 						"forgotten and read again in the background (some 20 minutes; meanwhile they are missing).",

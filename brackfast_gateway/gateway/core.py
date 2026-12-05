@@ -99,8 +99,10 @@ class Snapshot:
 		# the Cache tab's other sources (asked for 2026-12-04): what was read from SEC EDGAR, kept on disk, and the
 		# assets' kinds from Nasdaq Trader's directory, in memory
 		sectors = getattr(core.market, "sectors", None)
+		# (and how far the reports' texts are read: results only, 2026-12-05)
 		self.sec = ((len(sectors.companies), sectors.report_count(), sectors.file_size(), sectors.busy,
-			str(sectors.file or "")) if sectors is not None and sectors.enabled else None)
+			str(sectors.file or ""), sectors.texts(), sectors.texts_text()) if sectors is not None and sectors.enabled
+			else None)
 		assets = getattr(core.market, "_assets", None)
 		self.directory = ((len(assets[1]), sum(1 for a in assets[1] if a.kind), assets[0])
 			if assets is not None else None)

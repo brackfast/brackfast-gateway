@@ -25,13 +25,21 @@ full-text search (``efts.sec.gov``) finds for the company: their date only ("201
 EARN_SCAN the full-text search for the 8-Ks filed since the last look; a company with a 2.02 not known yet is read
 again (the time is only in its own answer). Companies filing 6-K / 20-F (most foreign ones) have none. Given to
 clients by GetEarnings (feature "earnings").
+
+Only results (asked for 2026-12-05): item 2.02 is also used for other things (``report_kind``), so each report's
+filing is read (FILING_URL: its submission text, the 8-K and the opening of its press release, some 40 KB) and its
+kind kept with it; a client gets the results (``sent_reports``). A new report is read when found, the ones kept (a
+company's first reading, a file from before the kinds: KINDS_VERSION) in the background, newest first (``_classify``:
+some 150,000 at first, about 5 h).
 """
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import os
+import re
 import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -44,6 +52,7 @@ from ..protocol import ASSET_SECTORS   # noqa: F401  (the sectors this module gi
 TICKERS_URL = "https://www.sec.gov/files/company_tickers_exchange.json"
 COMPANY_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
 PAGE_URL = "https://data.sec.gov/submissions/{name}"       # a company's older filings (``filings.files``)
+FILING_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{folder}/{number}.txt"   # a filing's documents
 EFTS_URL = "https://efts.sec.gov/LATEST/search-index"      # the full-text search (its hits: form, items, date)
 EFTS_PAGE = 100                           # hits per search page (the most it gives)
 EFTS_MAX = 10_000                         # hits it pages through at most
@@ -62,6 +71,7 @@ COMPANY_KEEP = timedelta(days=90)         # a company's SIC code is asked again 
 BACKOFF = timedelta(minutes=15)           # after the SEC refused or could not be reached
 SAVE_EVERY = 200                          # companies: the file written meanwhile, so a stopped gateway keeps them
 PROGRESS_EVERY = 5                        # a line in the log every SAVE_EVERY * this companies (1,000: some 2 min)
+TEXTS_PROGRESS = 1_000                    # reports' texts: a line in the log every this many (some 2 min)
 
 # SIC code ranges -> our sector, the first range that holds the code (so the exceptions come first)
 _RANGES: tuple[tuple[int, int, str], ...] = (
@@ -201,6 +211,193 @@ def earnings_reports(filings: dict) -> list[tuple[str, str]]:
 	return out
 
 
+# -- which 8-K 2.02s are results (asked for 2026-12-05) -----------------------------------------------------------
+# Item 2.02 is used for more than the quarter's results: Tesla's deliveries release, slide decks for investors, call
+# transcripts days after the results, preliminary results weeks before them, royalty trusts' monthly distributions.
+# The items do not tell them apart; the 8-K's own text does ("released its financial results for the quarter ended
+# September 30, 2026" against "published the press release which is attached hereto"). ``report_kind`` reads it.
+
+_ABBREVIATIONS = re.compile(r"\b(Inc|Corp|Co|Cos|Ltd|Ltda|No|Nos|Mr|Ms|Mrs|Dr|Jr|Sr|St|Bros|Bancorp|Holdings|plc|"
+	r"approx|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec|[A-Z])\.(?=\s|,)")
+_HEADING = re.compile(r"(?i)item\s*2\.02\s*\.?\s*(:|-|–|—)?\s*(results\s+(of|from)\s+operations\s+and\s+financial\s+condition\.?)?")
+_NEXT_ITEM = re.compile(r"\b(item|Item|ITEM)\s*\d{1,2}\s*\.\s*\d\d\s*\.?\s*(:|-|–|—)?\s*[A-Z][A-Za-z]|\bSIGNATURES?\b|"
+	r"\bSignatures?\s+Pursuant\b")
+_CROSS = re.compile(r"(?i)\b(set\s+forth|included|contained|reported|disclosed|described)\s+(under|in)\s+item\b|"
+	r"\bitem\s*\d\.\d\d\s+(of\s+this|above|below|hereof)|\bincorporated\s+(herein|into\s+this\s+item)\s+by\s+reference\s*\.?$")
+_PERIOD = re.compile(r"(?i)\b(quarters?|quarterly|Q[1-4]|[1-4]Q\s?\d{2}|(fiscal|full|calendar)[- ]years?|years?\s+(ended|"
+	r"ending|end)|(three|six|nine|twelve|thirteen|twenty[- ]six|thirty[- ]nine|fifty[- ]two|fifty[- ]three|3|6|9|12|13|"
+	r"26|39|52|53)[- ](months|weeks)|periods?\s+ended|fiscal\s+(19|20)\d\d|(first|second)\s+half|half[- ]year|"
+	r"annual\s+results|interim\s+results)\b")
+_RESULTS = re.compile(r"(?i)\b(results|earnings|financial\s+performance|financial\s+information|net\s+income|net\s+loss)\b")
+_YEAR_RESULTS = re.compile(r"(?i)\b(19|20)\d\d\s+(\w+\s+){0,2}(results|earnings)\b")
+_PRELIMINARY = re.compile(r"(?i)\bpreliminary\b|\b(expected|estimated|anticipated|projected)\s+(\w+\s+){0,3}(results|"
+	r"revenues?|earnings|net\s+(income|loss))\b")
+_AROUND = re.compile(r"(?i)\b(conference\s+call|earnings\s+call|teleconference|webcast|transcript|presentation|slides?|"
+	r"investor\s+(day|meeting|conference)|prepared\s+remarks|supplementa(l|ry)\s+materials?)\b")
+_RELEASE = re.compile(r"(?i)\b(press\s+release|news\s+release|earnings\s+release|shareholder\s+letter|letter\s+to\s+"
+	r"(share|stock)holders|update)\b")
+_ANNOUNCES = re.compile(r"(?i)\b(reports?|reported|announces?|announced|posts?|posted|releases?|released)\s+"
+	r"((?!(will|to)\b)[\w’'&,-]+\s+){0,8}?(financial\s+)?(results|earnings)\b")    # (no "." in it: one sentence)
+_HEADLINE = re.compile(r"(?i)\b(first|second|third|fourth|Q[1-4]|[1-4]Q)\s+(fiscal\s+)?(quarter\s+)?(and\s+full[- ]year\s+)?"
+	r"(fiscal\s+)?(19|20)\d\d\s+(financial\s+)?(update|results|earnings)\b")
+_NOT_YET = re.compile(r"(?i)\b(will|to|plans?\s+to|expects?\s+to|(when|once|until|after|before)\s+(we|it|the\s+"
+	r"company))\s*$")
+_SCHEDULE = re.compile(r"(?i)\b(date|dates|schedules?|scheduled|conference|call|webcast|timing|calendar)\b")
+KINDS = ("results", "preliminary", "other", "unknown")   # "": not read yet; "unknown": its text could not be had
+KINDS_VERSION = 1                         # the rules' version: a file of another one has its kinds read again
+FOLLOW_DAYS = 7                           # a results report this soon after another is about the same (a call's
+                                          # transcript, its slides): left out
+PRELIMINARY_DAYS = 45                     # preliminary results with results this soon after: left out (else they are
+                                          # the company's report: Viavi, Harmonic call theirs "preliminary")
+DOC_BYTES = 1_500_000                     # a filing's text read at most this far
+EXHIBIT_BYTES = 60_000                    # of its press release (exhibit 99) this much (its opening decides)
+EXHIBIT_TEXT = 800                        # characters of the press release's text looked at (its opening)
+HEADLINE_TEXT = 400                       # of them its headline's ("Tesla Third Quarter 2018 Update")
+
+
+def plain_text(raw: str) -> str:
+	"""A filing's document (HTML or plain text) as one line of text."""
+	t = re.sub(r"(?is)<(script|style|head)\b.*?</\1\s*>", " ", raw)
+	t = re.sub(r"(?s)<[^>]+>", " ", t)
+	t = html.unescape(t).replace("\xa0", " ").replace("\u200b", " ")
+	return re.sub(r"\s+", " ", t).strip()
+
+
+def documents(raw: str) -> tuple[str, str]:
+	"""A submission's text file (``<accession>.txt``, maybe cut short) -> (its first document: the 8-K itself, its
+	first exhibit 99: the press release, "" none), each still HTML; a document alone: (it, "")."""
+	parts = raw.split("<DOCUMENT>")
+	if len(parts) < 2:
+		return raw, ""
+
+	def text(part: str) -> str:
+		start = part.find("<TEXT>")
+		end = part.find("</TEXT>", start + 1)
+		return part[start + 6:end if end > 0 else len(part)] if start >= 0 else part
+
+	exhibit = next((p for p in parts[2:] if re.search(r"<TYPE>\s*EX-99", p)), "")
+	return text(parts[1]), text(exhibit) if exhibit else ""
+
+
+def enough(raw: bytes) -> bool:
+	"""Whether a submission's text read so far holds what ``documents`` needs (the 8-K and its press release's
+	opening, or the end): no more is read."""
+	if b"</SEC-DOCUMENT>" in raw or len(raw) >= DOC_BYTES:
+		return True
+	at = raw.find(b"<TYPE>EX-99")
+	return at >= 0 and len(raw) - at >= EXHIBIT_BYTES
+
+
+def item_202(text: str) -> str:
+	"""Item 2.02's paragraph of an 8-K's text (without its heading); where it only points at another item (``The
+	information set forth under Item 7.01 ...``) the text from it on; none found: all of it."""
+	m = _HEADING.search(text)
+	if m is None:
+		return text
+	rest = text[m.end():]
+	end = _NEXT_ITEM.search(rest)
+	part = rest[:end.start()] if end else rest
+	if _CROSS.search(rest[:end.start() + 12] if end else rest) or len(part.strip()) < 25:
+		return rest
+	return part
+
+
+def sentences(text: str) -> list[str]:
+	"""The text's sentences (``Inc.``, ``U.S.``, ``Sept.`` not taken for an end)."""
+	return [s for s in re.split(r"(?<=[.!?])\s+(?=[A-Z\"“(])", _ABBREVIATIONS.sub(r"\1", text)) if s.strip()]
+
+
+def deciding(text: str) -> tuple[str, str] | None:
+	"""The first sentence that speaks of results for a period, and what it says: "preliminary" ("preliminary" /
+	"expected" in it), "other" (a call, a presentation, a transcript before the results it speaks of, without a
+	release in it: "held a conference call to announce results", not "Announces Results ... to Host Conference
+	Call") or "results"; None: no such sentence."""
+	for s in sentences(text):
+		results = _RESULTS.search(s) if _PERIOD.search(s) else None
+		results = results or _YEAR_RESULTS.search(s)
+		if results is None:
+			continue
+		if _PRELIMINARY.search(s):
+			return "preliminary", s
+		around = _AROUND.search(s)
+		if around is not None and around.start() <= results.start() and not _RELEASE.search(s):
+			return "other", s
+		return "results", s
+	return None
+
+
+def exhibit_kind(text: str) -> str | None:
+	"""A press release's opening (its headline, its first sentence) -> "results" where it announces results for a
+	period ("ChoiceOne Financial Reports First Quarter 2025 Results", "NVIDIA Announces Financial Results for Third
+	Quarter"), "preliminary" where those are preliminary; None: it does not (Tesla's "In the fourth quarter, we
+	produced ... helped us achieve these results", "Tesla will post its financial results for the third quarter", a
+	date or a call announced)."""
+	for m in _ANNOUNCES.finditer(text):
+		if _NOT_YET.search(text[max(0, m.start() - 24):m.start()]):
+			continue
+		span = text[m.start():m.end() + 50]
+		if not (_PERIOD.search(span) or re.search(r"\b(19|20)\d\d\b", span)) or _SCHEDULE.search(text[m.start():m.end()]):
+			continue
+		return "preliminary" if _PRELIMINARY.search(text[max(0, m.start() - 40):m.end()]) else "results"
+	for m in _HEADLINE.finditer(text[:HEADLINE_TEXT]):   # ("Tesla Third Quarter 2018 Update")
+		before = text[max(0, m.start() - 40):m.start()]
+		if _SCHEDULE.search(before) or _NOT_YET.search(before[-16:]) or re.search(r"(?i)\b(discuss|host)\w*\s*$", before):
+			continue
+		return "preliminary" if _PRELIMINARY.search(before + m.group(0)) else "results"
+	return None
+
+
+def report_kind(text: str, exhibit: str = "") -> str:
+	"""An 8-K's text (``plain_text``) and its press release's (exhibit 99) -> "results" (the quarter's or the year's
+	results), "preliminary" (results or revenue before the report, or a company's name for its report: see
+	``sent_reports``) or "other" (deliveries, slides, a call's transcript, distributions, cash as of a day). Its Item
+	2.02 decides (``deciding``); where it says nothing of the kind ("issued the press release attached as Exhibit
+	99.1"), the press release's opening (``exhibit_kind``, stricter); neither: other."""
+	found = deciding(item_202(text))
+	if found:
+		return found[0]
+	return (exhibit_kind(exhibit[:EXHIBIT_TEXT]) if exhibit else None) or "other"
+
+
+def kind_of_filing(raw: str) -> str:
+	"""A submission's text file (as read: ``enough``) -> its ``report_kind``."""
+	main, exhibit = documents(raw)
+	return report_kind(plain_text(main), plain_text(exhibit) if exhibit else "")
+
+
+def filing_url(cik: int, number: str) -> str:
+	"""A filing's submission text file (all its documents, the 8-K first)."""
+	return FILING_URL.format(cik=cik, folder=number.replace("-", ""), number=number)
+
+
+def _day(when: str) -> date | None:
+	try:
+		return date.fromisoformat(when[:10])
+	except ValueError:
+		return None
+
+
+def sent_reports(reports: list[tuple[str, str, str]]) -> list[str]:
+	"""A company's reports (when, accession, kind), oldest first -> those a client gets: results; preliminary ones
+	without results PRELIMINARY_DAYS after them (their report then); a report FOLLOW_DAYS or less after the one before
+	left out; those not read yet ("") or unreadable ("unknown") as before; others not."""
+	results = [d for w, _n, k in reports if k == "results" and (d := _day(w)) is not None]
+	out: list[str] = []
+	last: date | None = None
+	for when, _number, kind in reports:
+		day = _day(when)
+		if kind == "other":
+			continue
+		if kind == "preliminary" and (day is None or any(0 < (r - day).days <= PRELIMINARY_DAYS for r in results)):
+			continue
+		if kind in ("results", "preliminary") and day is not None:
+			if last is not None and (day - last).days <= FOLLOW_DAYS:
+				continue
+			last = day
+		out.append(when)
+	return out
+
+
 def older_pages(data: dict, since: str) -> list[str] | None:
 	"""The names of a company's older pages of filings that reach back to ``since`` (an ISO date): [] when the recent
 	ones do or there are none; None: more than MAX_PAGES (the full-text search then)."""
@@ -253,6 +450,22 @@ class Missing(Exception):
 	"""The SEC has no such file (404)."""
 
 
+async def http_text(session: Any, url: str) -> str:
+	"""A filing's submission text file, read only as far as ``enough``."""
+	async with session.get(url) as response:
+		if response.status in (403, 429):
+			raise Refused(f"{response.status} {response.reason}")
+		if response.status == 404:
+			raise Missing(url)
+		response.raise_for_status()
+		raw = b""
+		async for chunk in response.content.iter_chunked(65536):
+			raw += chunk
+			if enough(raw):
+				break
+		return raw.decode("utf-8", "replace")
+
+
 async def http_json(session: Any, url: str) -> Any:
 	async with session.get(url) as response:
 		if response.status in (403, 429):
@@ -274,11 +487,12 @@ class Sectors:
 	in ``file``. ``version`` grows with every change, so a list built from it can tell it is old."""
 
 	def __init__(self, file: Path | None, *, get: Callable[[Any, str], Awaitable[Any]] = http_json,
-			session: Callable[[], Any] = _session, clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+			get_text: Callable[[Any, str], Awaitable[str]] = http_text, session: Callable[[], Any] = _session, clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
 			log: logging.Logger | None = None, rate: float = RATE, enabled: bool = True) -> None:
 		self.file = file
 		self.enabled = enabled                            # False: nothing asked (tests, a source without the SEC)
 		self.get = get
+		self.get_text = get_text
 		self.session = session
 		self.clock = clock
 		self.log = log or logging.getLogger("brackfast_gateway.sectors")
@@ -287,19 +501,23 @@ class Sectors:
 		self.tickers: dict[str, int] = {}                 # symbol -> CIK
 		self.tickers_asked: datetime | None = None
 		self.companies: dict[int, tuple[str, str, datetime]] = {}    # CIK -> (SIC, its title, when asked)
-		self.reports: dict[int, list[tuple[str, str]]] = {}          # CIK -> its 8-K 2.02s: (when, accession), oldest first
+		self.reports: dict[int, list[tuple[str, str, str]]] = {}     # CIK -> its 8-K 2.02s: (when, accession, kind:
+		                                                  # KINDS, "" not read yet), oldest first
 		self.scanned: datetime | None = None              # the full-text search's last look for new reports
 		self._fresh: set[int] = set()                     # companies with a report the last look found: read again
 		self._task: asyncio.Task | None = None
 		self._wanted: set[str] = set()
 		self._not_before: datetime | None = None          # after a refusal / no connection: BACKOFF
 		self._last = 0.0                                  # the last request's time (monotonic): RATE
+		self._counts: tuple[int, float, int, int, int] | None = None   # (version, when, texts read, reports, results)
+		self._reading: tuple[float, int, int] | None = None  # while texts are read: (started, done, to do)
 		self._load()
 		if enabled:                                       # (the log says where the sectors stand: asked for 2026-12-04)
 			if self.companies:
 				newest = max(v[2] for v in self.companies.values())
-				self.log.info("sectors: %d companies kept from SEC EDGAR in %s (newest read %s), %d earnings reports",
-					len(self.companies), self.file, newest.strftime("%Y-%m-%d"), self.report_count())
+				self.log.info("sectors: %d companies kept from SEC EDGAR in %s (newest read %s), %d earnings reports "
+					"(8-K item 2.02), %d of them results; their texts %s", len(self.companies), self.file,
+					newest.strftime("%Y-%m-%d"), self.report_count(), self.report_count("results"), self.texts_text())
 			else:
 				self.log.info("sectors: none kept yet (%s): read from SEC EDGAR in the background after the start, "
 					"the first time about 15 minutes", self.file)
@@ -313,10 +531,50 @@ class Sectors:
 		"""For the log: how many of these symbols have a sector."""
 		known = sum(1 for s in symbols if self.of(s)[0])
 		return (f"{known} of {len(symbols)} assets (ETFs left out) have a sector, {len(self.companies)} companies kept, "
-			f"{self.report_count()} earnings reports")
+			f"{self.report_count()} earnings reports ({self.report_count('results')} results)")
 
-	def report_count(self) -> int:
-		return sum(len(r) for r in self.reports.values())
+	def report_count(self, kind: str | None = None) -> int:
+		"""The 8-K 2.02s kept (of this kind)."""
+		if kind is None:
+			return sum(len(r) for r in self.reports.values())
+		return sum(1 for r in self.reports.values() for _w, _n, k in r if k == kind)
+
+	def texts(self) -> tuple[int, int, int]:
+		"""(reports whose text has been read, reports kept, results): worked out again at most every 2 s while they
+		change (the Cache tab asks four times a second)."""
+		c = self._counts
+		if c is None or (c[0] != self.version and time.monotonic() - c[1] >= 2.0):
+			read = total = results = 0
+			for reports in self.reports.values():
+				for _w, _n, kind in reports:
+					total += 1
+					read += bool(kind)
+					results += kind == "results"
+			c = self._counts = (self.version, time.monotonic(), read, total, results)
+		return c[2], c[3], c[4]
+
+	def texts_left(self) -> float | None:
+		"""While the reports' texts are read: about how many seconds are left (None: not reading, or too early)."""
+		if self._reading is None:
+			return None
+		started, done, todo = self._reading
+		if done < 20:
+			return None
+		return (todo - done) * (time.monotonic() - started) / done
+
+	def texts_text(self) -> str:
+		"""For the log and the Cache tab: "45,000 of 125,469 read (36 %), about 3.4 h left"."""
+		read, total, _results = self.texts()
+		if not total or read == total:
+			return "all read" if total else "none kept"
+		left = self.texts_left()
+		after = "" if left is None else (f", about {left / 3600:.1f} h left" if left >= 5400 else
+			f", about {max(1, round(left / 60))} min left")
+		return f"{read:,} of {total:,} read ({100 * read / total:.0f} %){after}"
+
+	def _pending(self) -> list[tuple[str, int, str]]:
+		"""The reports whose text has not been read yet: (when, CIK, accession), the newest first."""
+		return sorted(((w, c, n) for c, r in self.reports.items() for w, n, k in r if not k), reverse=True)
 
 	def file_size(self) -> int:
 		"""The file's bytes (0: none)."""
@@ -337,12 +595,16 @@ class Sectors:
 
 	def earnings(self, symbols: list[str]) -> dict[str, list[str]]:
 		"""Symbol -> its company's earnings reports, oldest first, each New York's "2026-11-02 16:30" (the date alone
-		where the time is not known); the symbols given (none: every listed one whose company has been read)."""
+		where the time is not known): its results only (``sent_reports``); the symbols given (none: every listed one
+		whose company has been read)."""
 		out: dict[str, list[str]] = {}
+		sent: dict[int, list[str]] = {}
 		for symbol in symbols or sorted(self.tickers):
 			cik = self.tickers.get(symbol)
 			if cik is not None and cik in self.reports:
-				out[symbol] = [when for when, _number in self.reports[cik]]
+				if cik not in sent:
+					sent[cik] = sent_reports(self.reports[cik])
+				out[symbol] = list(sent[cik])
 		return out
 
 	def clear(self) -> None:
@@ -380,7 +642,8 @@ class Sectors:
 		now = self.clock()
 		if self.tickers_asked is None or now - self.tickers_asked >= TICKERS_KEEP:
 			return True
-		return bool(self._needed(now)) or self._scan_due(now)
+		return bool(self._needed(now)) or self._scan_due(now) or any(not k for r in self.reports.values()
+			for _w, _n, k in r)
 
 	def _scan_due(self, now: datetime) -> bool:
 		return bool(self.reports) and (self.scanned is None or now - self.scanned >= EARN_SCAN)
@@ -390,7 +653,7 @@ class Sectors:
 		return sorted(c for c in ciks if c not in self.companies or c not in self.reports or c in self._fresh
 			or now - self.companies[c][2] >= COMPANY_KEEP)
 
-	async def _ask(self, session: Any, url: str) -> Any:
+	async def _ask(self, session: Any, url: str, text: bool = False) -> Any:
 		"""A request at RATE at most; a server error (5xx) asked again RETRIES times, RETRY_PAUSE apart (the full-text
 		search answers 500 now and then, the same page a moment later)."""
 		for attempt in range(RETRIES + 1):
@@ -399,7 +662,7 @@ class Sectors:
 				await asyncio.sleep(wait)
 			self._last = time.monotonic()
 			try:
-				return await self.get(session, url)
+				return await (self.get_text if text else self.get)(session, url)
 			except (Refused, Missing):
 				raise
 			except Exception as exc:
@@ -415,7 +678,7 @@ class Sectors:
 		yet is read again (``_fresh``)."""
 		today = now.astimezone(NY).date()
 		start = (self.scanned or now - EARN_SCAN_BACK).astimezone(NY).date()
-		known = {number for reports in self.reports.values() for _when, number in reports}
+		known = {number for reports in self.reports.values() for _when, number, _kind in reports}
 		offset, found = 0, 0
 		while offset < EFTS_MAX:
 			hits, total = efts_reports(await self._ask(session, efts_url(start, today, offset)))
@@ -431,7 +694,9 @@ class Sectors:
 			self.log.info("sectors: %d new earnings reports found (8-K item 2.02), their companies read again", found)
 
 	async def _company(self, session: Any, cik: int) -> None:
-		"""A company's SIC code and earnings reports; the first time also its older ones (back to EARN_YEARS)."""
+		"""A company's SIC code and earnings reports; the first time also its older ones (back to EARN_YEARS). Those
+		found for a company read before (new ones) are classified at once (``_kind``), the first time's in the
+		background (``_classify``)."""
 		try:
 			data = await self._ask(session, COMPANY_URL.format(cik=cik))
 		except Missing:
@@ -462,12 +727,91 @@ class Sectors:
 					for when, number in earnings_reports(page):
 						found.setdefault(number, when)
 		else:                                         # (the older ones kept; the recent ones as read now)
-			for when, number in self.reports[cik]:
+			for when, number, _kind in self.reports[cik]:
 				found.setdefault(number, when)
+		kinds = {number: kind for _when, number, kind in self.reports.get(cik, ())}
 		since = self._since()
-		self.reports[cik] = sorted(((when, number) for number, when in found.items() if when[:10] >= since))
+		if not first:
+			for number, when in found.items():
+				if not kinds.get(number) and when[:10] >= since:
+					kinds[number] = await self._kind(session, cik, number)
+		self.reports[cik] = sorted(((when, number, kinds.get(number, "")) for number, when in found.items()
+			if when[:10] >= since))
 		self.companies[cik] = (str(data.get("sic") or ""), str(data.get("sicDescription") or ""), self.clock())
 		self._fresh.discard(cik)
+
+	async def _kind(self, session: Any, cik: int, number: str) -> str:
+		"""A report's kind from its filing's text (``kind_of_filing``); "unknown" where the SEC has no such file; ""
+		when it could not be read now (tried again later)."""
+		try:
+			return kind_of_filing(await self._ask(session, filing_url(cik, number), text=True))
+		except Missing:
+			return "unknown"
+		except Refused:
+			raise
+		except Exception as exc:
+			self.log.debug("sectors: filing %s of CIK %d not read: %s", number, cik, exc)
+			return ""
+
+	async def _classify(self, session: Any) -> None:
+		"""The kept reports not read yet (those of a company's first reading, a file from before the kinds), the
+		newest first, each its filing's text: some 150,000 at first, about 5 h at RATE, the log saying how far. A look
+		for new reports when it is due goes first (EARN_SCAN), and the companies it found are read."""
+		pending = self._pending()
+		if not pending:
+			return
+		started, done, failed = time.monotonic(), 0, 0
+		self._reading = (started, 0, len(pending))
+		self.log.info("sectors: reading the text of %d earnings reports (8-K item 2.02) to keep only results, about "
+			"%.1f h; their texts %s", len(pending), len(pending) / self.rate / 3600, self.texts_text())
+		try:
+			await self._read_texts(session, pending, started)
+		finally:
+			self._reading = None
+
+	async def _read_texts(self, session: Any, pending: list[tuple[str, int, str]], started: float) -> None:
+		done, failed = 0, 0
+		for k, (_when, cik, number) in enumerate(pending):
+			now = self.clock()
+			if self._scan_due(now):
+				try:
+					await self._scan(session, now)
+				except Refused:
+					raise
+				except Exception as exc:
+					self.scanned = now
+					self.log.warning("sectors: the SEC's full-text search not read: %s", exc)
+				for fresh in sorted(self._fresh):
+					try:
+						await self._company(session, fresh)
+					except Refused:
+						raise
+					except Exception as exc:
+						self.log.warning("sectors: CIK %d not read: %s", fresh, exc)
+						self._fresh.discard(fresh)
+				self.version += 1
+			reports = self.reports.get(cik) or []
+			at = next((i for i, r in enumerate(reports) if r[1] == number), None)
+			if at is None or reports[at][2]:
+				continue
+			kind = await self._kind(session, cik, number)
+			self._reading = (started, k + 1, len(pending))
+			if not kind:
+				failed += 1
+				continue
+			reports[at] = (reports[at][0], number, kind)
+			done += 1
+			self.version += 1
+			if done % SAVE_EVERY == 0:
+				self._save()
+			if done % TEXTS_PROGRESS == 0:
+				self._counts = None
+				self.log.info("sectors: earnings reports' texts %s; %d results so far", self.texts_text(), self.texts()[2])
+		self._counts = None
+		read, total, results = self.texts()
+		self.log.info("sectors: earnings reports' texts read in %.0f min: %d now, %d not read now (tried again later); "
+			"%s; %d of the %d reports kept are results", (time.monotonic() - started) / 60, done, failed,
+			self.texts_text(), results, total)
 
 	async def _fill(self) -> None:
 		started, fetched, failed, version, routine = time.monotonic(), 0, 0, self.version, []
@@ -514,6 +858,7 @@ class Sectors:
 								len(needed), 100 * (k + 1) / len(needed), left / 60)
 				if self.scanned is None and self.reports:     # (just read: the next look from now on)
 					self.scanned = now
+				await self._classify(session)
 		except Refused as exc:
 			self._not_before = self.clock() + BACKOFF
 			self.log.warning("sectors: the SEC refused (%s) after %d companies, the rest in %d min", exc, fetched,
@@ -542,8 +887,11 @@ class Sectors:
 			self.tickers = {s: int(c) for s, c in (data.get("tickers") or {}).items()}
 			self.companies = {int(c): (str(v[0]), str(v[1]), datetime.fromisoformat(v[2]))
 				for c, v in (data.get("companies") or {}).items()}
-			# (a file from before the earnings has none: every company read once more)
-			self.reports = {int(c): [(str(w), str(n)) for w, n in v] for c, v in (data.get("reports") or {}).items()}
+			# (a file from before the earnings has none: every company read once more; one from before the kinds
+			# (KINDS_VERSION) has reports without: their texts read in the background)
+			same = data.get("kinds_version") == KINDS_VERSION
+			self.reports = {int(c): [(str(r[0]), str(r[1]), str(r[2]) if same and len(r) > 2 else "") for r in v]
+				for c, v in (data.get("reports") or {}).items()}
 			scanned = data.get("scanned")
 			self.scanned = datetime.fromisoformat(scanned) if scanned else None
 			self.version += 1
@@ -558,7 +906,7 @@ class Sectors:
 			"tickers": self.tickers,
 			"companies": {str(c): [v[0], v[1], v[2].isoformat()] for c, v in self.companies.items()},
 			"reports": {str(c): [list(r) for r in v] for c, v in self.reports.items()},
-			"scanned": self.scanned.isoformat() if self.scanned else None}
+			"scanned": self.scanned.isoformat() if self.scanned else None, "kinds_version": KINDS_VERSION}
 		try:
 			self.file.parent.mkdir(parents=True, exist_ok=True)
 			part = self.file.with_suffix(".part")

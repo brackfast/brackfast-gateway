@@ -11,6 +11,10 @@ What each version brings, for users. The build writes the section of the version
   told; older ones of companies filing very much, banks for instance, with their date only). Read with the sectors,
   in the background, and every 30 minutes the new ones. A gateway that kept sectors before reads every company once
   more (some 20 minutes). Brackfast Charts' screener uses them. Older clients are not affected.
+  Only results: each filing's text is read, and those that are not a quarter's or a year's results (Tesla's
+  deliveries, slides for investors, a call's transcript days later, royalty trusts' monthly distributions,
+  preliminary results weeks before the report) are left out. The ten years kept are read in the background,
+  newest first, some 150,000 filings in about 5 hours, the log saying how far; until then they are sent as before.
 - **Cache tab** (was Bar Cache): beside the bars kept per data source, what was read from SEC EDGAR (companies,
   earnings reports, the file's size; Clear reads them anew) and the asset kinds from Nasdaq Trader's directory.
 - **Sectors and industries**: the list of assets gives each company's sector (technology, health care, financial,

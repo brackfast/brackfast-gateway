@@ -1,6 +1,7 @@
 """AssetData.sector / industry: SIC codes from SEC EDGAR (stubbed: no request leaves the tests), our sectors, the file,
 the SEC refusing, and the assets carrying them."""
 import asyncio
+import time
 from datetime import datetime, timedelta, timezone
 
 import msgspec
@@ -335,3 +336,184 @@ async def test_the_gateway_answers_earnings():
 	assert decode_client(encode(GetEarnings(request_id=4, symbols=["A"]))).symbols == ["A"]
 	back = decode_gateway(encode(Earnings(request_id=4, earnings={"A": ["2026-11-02 16:30", "2019-05-16"]})))
 	assert back.earnings == {"A": ["2026-11-02 16:30", "2019-05-16"]}
+
+
+# -- which 2.02s are results (2026-12-05) -------------------------------------------------------------------------
+
+def an_8k(item: str, other: str = "Item 9.01 Financial Statements and Exhibits. (d) Exhibits 99.1 Press release") -> str:
+	"""An 8-K's text with this Item 2.02 paragraph (as ``plain_text`` gives it)."""
+	return ("UNITED STATES SECURITIES AND EXCHANGE COMMISSION FORM 8-K CURRENT REPORT Item 2.02 Results of Operations "
+		f"and Financial Condition. {item} {other} SIGNATURES Pursuant to the requirements of the Securities Exchange Act")
+
+
+RESULTS_TEXTS = {
+	"TSLA": "On October 21, 2026, Tesla, Inc. released its financial results for the quarter ended September 30, 2026 "
+		"by posting its Third Quarter 2026 Update on its website. The full text of the update is attached hereto as "
+		"Exhibit 99.1 and is incorporated herein by reference.",
+	"AAPL": "On November 2, 2026, Apple Inc. (“Apple”) issued a press release regarding Apple’s financial results for "
+		"its fourth fiscal quarter ended September 26, 2026. A copy of Apple’s press release is attached hereto as "
+		"Exhibit 99.1.",
+	"NVDA": "On November 17, 2026, NVIDIA Corporation, or the Company, issued a press release announcing its results for "
+		"the quarter ended October 25, 2026. The press release is attached as Exhibit 99.1 and is incorporated herein by "
+		"reference.",
+	"WFC": "On October 13, 2026, Wells Fargo & Company (the “Company”) issued a news release regarding its results of "
+		"operations and financial condition for the quarter ended September 30, 2026, and posted on its website its 3Q26 "
+		"Quarterly Supplement.",
+	"CUBE": "On October 29, 2026, CubeSmart (the “Company”) announced its financial results for the three and nine "
+		"months ended September 30, 2026.",
+	"GLXY": "On October 21, 2025, Galaxy Digital Inc. (“Galaxy”) issued a press release (the “Press Release”) regarding "
+		"its financial results for the quarter ended September 30, 2025. As previously announced, Galaxy will host a "
+		"conference call on October 21, 2025 at 8:30 a.m. Eastern Time to discuss its financial results.",
+	"EQT": "Today, EQT Corporation (EQT) issued a news release announcing its 2017 earnings.",
+	"VIAV": "On February 1, 2024, Viavi Solutions Inc. (the “Company”) reported its preliminary results for its fiscal "
+		"second quarter ended December 30, 2023.",
+}
+OTHER_TEXTS = {
+	"TSLA deliveries": "On October 2, 2026, Tesla, Inc. published the press release which is attached hereto as Exhibit "
+		"99.1 and is incorporated herein by reference.",
+	"PVL": "On November 18, 2026, Permianville Royalty Trust (the “Trust”) issued a press release announcing the Trust’s "
+		"distribution to be paid in December 2026.",
+	"SJT": "On November 19, 2026, the San Juan Basin Royalty Trust (the \"Trust\") issued a press release, a copy of which "
+		"is attached hereto as Exhibit 99.1, announcing that it would not declare a monthly cash distribution.",
+	"CUBE slides": "We are furnishing with this report a slide presentation (attached as Exhibit 99.1) that may be used "
+		"in presentations to investors from time to time.",
+	"FCN transcript": "On April 24, 2025, FTI Consulting, Inc. (“FTI Consulting” or the “Company”) held a conference call "
+		"to announce financial results for the three months ended March 31, 2025. The text of the transcript is "
+		"furnished as Exhibit 99.1.",
+	"MLR call": "On March 6, 2025, as previously announced, Miller Industries, Inc. (“the Company”) will hold a "
+		"teleconference and audio webcast to discuss its financial results from the fiscal fourth quarter and year ended "
+		"December 31, 2024.",
+	"LRMR cash": "On November 9, 2026, Larimar Therapeutics, Inc. (the “Company”) disclosed in an updated slide "
+		"presentation that, as of September 30, 2026, the Company had approximately $128.7 million of cash.",
+}
+
+
+def test_which_reports_are_results():
+	for name, text in RESULTS_TEXTS.items():
+		kind = "preliminary" if name == "VIAV" else "results"
+		assert sectors_mod.report_kind(an_8k(text)) == kind, name
+	for name, text in OTHER_TEXTS.items():
+		assert sectors_mod.report_kind(an_8k(text)) == "other", name
+	road = ("On November 5, 2026, Construction Partners, Inc. (the “Company”) issued a press release announcing certain "
+		"preliminary financial results for the fiscal year ended September 30, 2026.")
+	assert sectors_mod.report_kind(an_8k(road)) == "preliminary"
+	from_heading = an_8k(OTHER_TEXTS["TSLA deliveries"]).replace("Results of Operations", "Results from Operations")
+	assert sectors_mod.report_kind(from_heading) == "other"
+	# the 2.02 says nothing: the press release's opening decides
+	plain = "On April 30, 2025, ChoiceOne Financial Services, Inc. issued the press release attached as Exhibit 99.1."
+	assert sectors_mod.report_kind(an_8k(plain)) == "other"
+	assert sectors_mod.report_kind(an_8k(plain), "Exhibit 99.1 ChoiceOne Financial Reports First Quarter 2025 Results "
+		"MUSKEGON, Mich., April 30, 2025 - ChoiceOne today announced") == "results"
+	assert sectors_mod.report_kind(an_8k(plain), "Great Elm Capital Corp. Announces First Quarter 2021 Financial "
+		"Results Company to Host Quarterly Conference Call at 11:00 AM ET Today") == "results"
+	deliveries = ("Exhibit 99.1 Tesla Third Quarter 2026 Production, Deliveries & Deployments In the third quarter, we "
+		"produced over 464,000 vehicles, delivered over 486,000 vehicles and deployed 13.7 GWh of energy storage products. "
+		"Thank you to all of our customers, employees, suppliers, shareholders and supporters who helped us achieve these "
+		"results. Q3 2026 Production Deliveries *** Tesla will post its financial results for the third quarter of 2026 "
+		"after market close on Wednesday, October 21, 2026.")
+	assert sectors_mod.report_kind(an_8k(OTHER_TEXTS["TSLA deliveries"]), deliveries) == "other"
+	for headline, kind in (("NVIDIA Announces Financial Results for Third Quarter Fiscal 2027", "results"),
+			("Acme Announces Date for Fourth Quarter 2026 Results Conference Call", None),
+			("Acme Reports Preliminary Fourth Quarter 2025 Results", "preliminary"),
+			("REPORTS RECORD 2024 SECOND QUARTER NET SALES Schedules 2024 Second Quarter Results", None),
+			("Tesla Third Quarter 2018 Update • GAAP net income of $312M", "results"),
+			("Acme to Discuss Third Quarter 2026 Results on a Call", None),
+			("Production results will be announced along with the rest of our financial performance when we announce Q2 "
+				"earnings.", None),
+			("Tesla Q4 2021 Vehicle Production & Deliveries In the fourth quarter, we achieved production of more than "
+				"305,000 vehicles and deliveries of over 308,000 vehicles. In 2021, we delivered over 936,000 vehicles. "
+				"Thank you to all who helped us achieve these results.", None)):
+		assert sectors_mod.exhibit_kind(headline) == kind, headline
+	# Item 2.02 pointing at another item: that item's text
+	assert sectors_mod.report_kind(an_8k("The information set forth under", "Item 7.01 Regulation FD Disclosure. On "
+		"October 21, 2026 the Company issued a press release announcing its results for the quarter ended September 30, "
+		"2026.")) == "results"
+	# the submission's text file: the 8-K, then its exhibit 99
+	raw = ("<SEC-DOCUMENT>\n<DOCUMENT>\n<TYPE>8-K\n<TEXT>\n<html><body><p>Item 2.02 Results of Operations and Financial "
+		f"Condition.</p><p>{plain}</p><p>Item 9.01 Financial Statements</p></body></html>\n</TEXT>\n</DOCUMENT>\n"
+		"<DOCUMENT>\n<TYPE>EX-99.1\n<TEXT>\n<html><b>ChoiceOne Reports First Quarter 2025 Results</b>&nbsp;today\n"
+		"</TEXT>\n</DOCUMENT>\n</SEC-DOCUMENT>\n")
+	main, exhibit = sectors_mod.documents(raw)
+	assert "ChoiceOne Financial" in main and "First Quarter" in exhibit and "8-K" not in exhibit
+	assert sectors_mod.kind_of_filing(raw) == "results" and sectors_mod.enough(raw.encode())
+	assert not sectors_mod.enough(raw[:200].encode())
+	assert sectors_mod.filing_url(1318605, "0001628280-26-066738") == ("https://www.sec.gov/Archives/edgar/data/1318605/"
+		"000162828026066738/0001628280-26-066738.txt")
+
+
+def test_the_reports_a_client_gets():
+	rows = [("2026-04-02 09:05", "d1", "other"),                     # deliveries
+		("2026-04-22 16:10", "r1", "results"),
+		("2026-04-25 16:30", "t1", "results"),                    # a transcript 3 days after: the same report
+		("2026-06-20", "u1", ""),                                 # not read yet: as before
+		("2026-07-01 08:00", "p1", "preliminary"),                # results 3 weeks later: left out
+		("2026-07-22 16:35", "r2", "results"),
+		("2026-10-21 16:41", "p2", "preliminary"),                # none after it: the company's report
+		("2026-11-01 12:00", "x1", "unknown")]
+	assert sectors_mod.sent_reports(rows) == ["2026-04-22 16:10", "2026-06-20", "2026-07-22 16:35", "2026-10-21 16:41",
+		"2026-11-01 12:00"]
+
+
+class TextSec(EarnSec):
+	"""EarnSec with the filings' texts: s-old a results report, s-1 the deliveries kind, s-2 results; n-old results,
+	n-1 not at the SEC (404)."""
+
+	def __init__(self):
+		super().__init__()
+		self.texts: list[str] = []
+
+	async def get_text(self, session, url):
+		self.texts.append(url)
+		number = url.rsplit("/", 1)[1].removesuffix(".txt")
+		if number == "n-1":
+			raise Missing(url)
+		item = OTHER_TEXTS["TSLA deliveries"] if number == "s-1" else RESULTS_TEXTS["TSLA"]
+		return f"<DOCUMENT>\n<TYPE>8-K\n<TEXT>\n{an_8k(item)}\n</TEXT>\n</DOCUMENT>\n</SEC-DOCUMENT>"
+
+
+async def test_reports_read_in_the_background_only_results_sent(tmp_path, caplog):
+	import json
+	import logging
+	caplog.set_level(logging.INFO, logger="brackfast_gateway")
+	now = [NOW]
+	sec = TextSec()
+	file = tmp_path / "s.json"
+	s = Sectors(file, get=sec.get, get_text=sec.get_text, session=Session, clock=lambda: now[0], rate=1000.0)
+	s.want(["S002", "NVDA"])
+	await s._task
+	assert sorted(u.rsplit("/", 1)[1] for u in sec.texts) == ["n-1.txt", "n-old.txt", "s-1.txt", "s-old.txt"]
+	assert s.reports[2] == [("2018-02-01 08:00", "s-old", "results"), ("2026-11-05 07:00", "s-1", "other")]
+	assert s.earnings(["S002", "NVDA"]) == {"S002": ["2018-02-01 08:00"],                 # (the deliveries kind gone)
+		"NVDA": ["2019-05-16", "2026-11-17 16:20"]}                                       # (n-1 unknown: kept)
+	assert "to keep only results" in caplog.text and s.report_count("results") == 2
+	assert s.texts() == (4, 4, 2) and s.texts_text() == "all read"
+	assert "their texts 0 of 4 read (0 %)" in caplog.text and "texts read in" in caplog.text
+	# a new one found by the look: classified at once with its company
+	sec.new = [{"_source": {"form": "8-K", "items": ["2.02"], "ciks": ["0000000002"], "adsh": "s-2",
+		"file_date": "2026-12-03"}}]
+	sec.texts.clear()
+	now[0] = NOW + sectors_mod.EARN_SCAN
+	s.want(["S002", "NVDA"])
+	await s._task
+	assert [u.rsplit("/", 1)[1] for u in sec.texts] == ["s-2.txt"]
+	assert s.earnings(["S002"])["S002"] == ["2018-02-01 08:00", "2026-12-03 16:05"]
+	# kept with their kinds; a file from before the kinds: read again
+	again = Sectors(file, get=sec.get, get_text=sec.get_text, session=Session, clock=lambda: now[0], rate=1000.0)
+	assert again.reports == s.reports and not again._pending()
+	data = json.loads(file.read_text())
+	data["reports"] = {c: [r[:2] for r in v] for c, v in data["reports"].items()}
+	del data["kinds_version"]
+	file.write_text(json.dumps(data))
+	old = Sectors(file, get=sec.get, get_text=sec.get_text, session=Session, clock=lambda: now[0], rate=1000.0)
+	assert len(old._pending()) == 5 and old.earnings(["S002"])["S002"][1] == "2026-11-05 07:00"   # (as before, meanwhile)
+	assert old.texts_text() == "0 of 5 read (0 %)"
+	old.reports[2][0] = old.reports[2][0][:2] + ("results",)
+	old._counts = None
+	assert old.texts() == (1, 5, 1) and old.texts_text() == "1 of 5 read (20 %)"
+	old._reading = (time.monotonic() - 50.0, 25, 125)                # 25 of 125 in 50 s: 100 left, 200 s
+	assert old.texts_text() == "1 of 5 read (20 %), about 3 min left"
+	old._reading = None
+	sec.texts.clear()
+	old.want(["S002", "NVDA"])
+	await old._task
+	assert len(sec.texts) == 4 and old.reports == s.reports                 # (one set by hand above)
