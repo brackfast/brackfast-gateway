@@ -517,3 +517,26 @@ async def test_reports_read_in_the_background_only_results_sent(tmp_path, caplog
 	old.want(["S002", "NVDA"])
 	await old._task
 	assert len(sec.texts) == 4 and old.reports == s.reports                 # (one set by hand above)
+
+
+async def test_texts_read_several_at_once_at_the_rate():
+	"""Each answer takes a while: several asked at once (TEXTS_AT_ONCE), their starts RATE a second at most."""
+	starts, running, most = [], [0], [0]
+
+	async def get_text(session, url):
+		starts.append(time.monotonic())
+		running[0] += 1
+		most[0] = max(most[0], running[0])
+		await asyncio.sleep(0.2)
+		running[0] -= 1
+		return f"<DOCUMENT>\n<TYPE>8-K\n<TEXT>\n{an_8k(RESULTS_TEXTS['NVDA'])}\n</TEXT>\n</DOCUMENT>\n</SEC-DOCUMENT>"
+
+	s = Sectors(None, get=Sec().get, get_text=get_text, session=Session, clock=lambda: NOW, rate=40.0, enabled=False)
+	s.reports = {c: [(f"2026-0{1 + k % 9}-01", f"{c}-{k}", "") for k in range(10)] for c in range(1, 7)}
+	s.scanned = NOW
+	await s._classify(Session())
+	assert s.texts() == (60, 60, 60) and len(starts) == 60 and s._reading is None
+	assert most[0] >= 5                                                    # (one at a time: 1)
+	# never faster than the rate (Windows wakes a sleeper some 15 ms late: a few may start together)
+	assert max(sum(1 for t in starts if a <= t < a + 0.5) for a in starts) <= 40 * 0.5 + 2
+	assert (len(starts) - 1) / (starts[-1] - starts[0]) <= 40 * 1.05

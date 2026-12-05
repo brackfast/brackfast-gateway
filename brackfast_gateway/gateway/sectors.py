@@ -72,6 +72,8 @@ BACKOFF = timedelta(minutes=15)           # after the SEC refused or could not b
 SAVE_EVERY = 200                          # companies: the file written meanwhile, so a stopped gateway keeps them
 PROGRESS_EVERY = 5                        # a line in the log every SAVE_EVERY * this companies (1,000: some 2 min)
 TEXTS_PROGRESS = 1_000                    # reports' texts: a line in the log every this many (some 2 min)
+TEXTS_AT_ONCE = 12                        # reports' texts asked at once (each answer takes ~0.5 s, some seconds:
+                                          # one at a time read 2 a second, 17 h for them all; at once RATE, ~4.5 h)
 
 # SIC code ranges -> our sector, the first range that holds the code (so the exceptions come first)
 _RANGES: tuple[tuple[int, int, str], ...] = (
@@ -657,10 +659,12 @@ class Sectors:
 		"""A request at RATE at most; a server error (5xx) asked again RETRIES times, RETRY_PAUSE apart (the full-text
 		search answers 500 now and then, the same page a moment later)."""
 		for attempt in range(RETRIES + 1):
-			wait = self._last + 1.0 / self.rate - time.monotonic()
-			if wait > 0:
-				await asyncio.sleep(wait)
-			self._last = time.monotonic()
+			# (a slot reserved before waiting: requests asked at once, the texts', still start RATE a second at most)
+			now = time.monotonic()
+			slot = max(now, self._last + 1.0 / self.rate)
+			self._last = slot
+			if slot > now:
+				await asyncio.sleep(slot - now)
 			try:
 				return await (self.get_text if text else self.get)(session, url)
 			except (Refused, Missing):
@@ -770,10 +774,18 @@ class Sectors:
 			self._reading = None
 
 	async def _read_texts(self, session: Any, pending: list[tuple[str, int, str]], started: float) -> None:
-		done, failed = 0, 0
-		for k, (_when, cik, number) in enumerate(pending):
+		"""TEXTS_AT_ONCE workers, each the next report when its last one is read (the requests still start RATE a
+		second at most: ``_ask``); a look for new reports when it is due goes in between."""
+		left = iter(enumerate(pending))
+		counts = {"done": 0, "failed": 0, "taken": 0}
+		looking = [False]
+
+		async def look() -> None:
 			now = self.clock()
-			if self._scan_due(now):
+			if looking[0] or not self._scan_due(now):
+				return
+			looking[0] = True
+			try:
 				try:
 					await self._scan(session, now)
 				except Refused:
@@ -790,23 +802,42 @@ class Sectors:
 						self.log.warning("sectors: CIK %d not read: %s", fresh, exc)
 						self._fresh.discard(fresh)
 				self.version += 1
-			reports = self.reports.get(cik) or []
-			at = next((i for i, r in enumerate(reports) if r[1] == number), None)
-			if at is None or reports[at][2]:
-				continue
-			kind = await self._kind(session, cik, number)
-			self._reading = (started, k + 1, len(pending))
-			if not kind:
-				failed += 1
-				continue
-			reports[at] = (reports[at][0], number, kind)
-			done += 1
-			self.version += 1
-			if done % SAVE_EVERY == 0:
-				self._save()
-			if done % TEXTS_PROGRESS == 0:
-				self._counts = None
-				self.log.info("sectors: earnings reports' texts %s; %d results so far", self.texts_text(), self.texts()[2])
+			finally:
+				looking[0] = False
+
+		async def worker() -> None:
+			for k, (_when, cik, number) in left:      # (one iterator: each report once)
+				await look()
+				counts["taken"] = max(counts["taken"], k + 1)
+				self._reading = (started, counts["taken"], len(pending))
+				if not any(r[1] == number and not r[2] for r in self.reports.get(cik) or ()):
+					continue
+				kind = await self._kind(session, cik, number)
+				if not kind:
+					counts["failed"] += 1
+					continue
+				reports = self.reports.get(cik) or []
+				i = next((i for i, r in enumerate(reports) if r[1] == number), None)
+				if i is None or reports[i][2]:
+					continue
+				reports[i] = (reports[i][0], number, kind)
+				counts["done"] += 1
+				self.version += 1
+				if counts["done"] % SAVE_EVERY == 0:
+					self._save()
+				if counts["done"] % TEXTS_PROGRESS == 0:
+					self._counts = None
+					self.log.info("sectors: earnings reports' texts %s; %d results so far", self.texts_text(),
+						self.texts()[2])
+
+		workers = [asyncio.ensure_future(worker()) for _ in range(TEXTS_AT_ONCE)]
+		try:
+			await asyncio.gather(*workers)
+		finally:
+			for w in workers:
+				w.cancel()
+		done, failed = counts["done"], counts["failed"]
+		self._reading = None
 		self._counts = None
 		read, total, results = self.texts()
 		self.log.info("sectors: earnings reports' texts read in %.0f min: %d now, %d not read now (tried again later); "
