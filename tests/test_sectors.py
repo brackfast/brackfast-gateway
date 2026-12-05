@@ -5,6 +5,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import msgspec
+import pytest
 
 from brackfast_gateway.gateway import sectors as sectors_mod
 from brackfast_gateway.gateway.market import MarketRelay
@@ -12,6 +13,12 @@ from brackfast_gateway.gateway.sectors import Refused, Missing, Sectors, parse_t
 from brackfast_gateway.protocol import ASSET_SECTORS, AssetData, Assets, decode_gateway, encode
 
 from test_screener import NOW, StubAlpaca
+
+
+@pytest.fixture(autouse=True)
+def no_round_pause(monkeypatch):
+	"""Texts not read asked again at once (not TEXT_ROUND_PAUSE later)."""
+	monkeypatch.setattr(sectors_mod, "TEXT_ROUND_PAUSE", 0.0)
 
 UTC = timezone.utc
 TICKERS = {"fields": ["cik", "name", "ticker", "exchange"], "data": [
@@ -540,3 +547,34 @@ async def test_texts_read_several_at_once_at_the_rate():
 	# never faster than the rate (Windows wakes a sleeper some 15 ms late: a few may start together)
 	assert max(sum(1 for t in starts if a <= t < a + 0.5) for a in starts) <= 40 * 0.5 + 2
 	assert (len(starts) - 1) / (starts[-1] - starts[0]) <= 40 * 1.05
+
+
+async def test_texts_not_read_asked_again_at_the_end(caplog):
+	"""A text that times out (or loses its connection) is asked again at the end of the reading, the log saying why;
+	the percentage says 100 % only when all are read."""
+	import logging
+	caplog.set_level(logging.INFO, logger="brackfast_gateway")
+	tries: dict[str, int] = {}
+
+	async def get_text(session, url):
+		tries[url] = tries.get(url, 0) + 1
+		number = url.rsplit("/", 1)[1].removesuffix(".txt")
+		if number.endswith("-0") and tries[url] <= 1 or number == "1-1":     # 1-1: never
+			raise asyncio.TimeoutError()
+		return f"<DOCUMENT>\n<TYPE>8-K\n<TEXT>\n{an_8k(RESULTS_TEXTS['NVDA'])}\n</TEXT>\n</DOCUMENT>\n</SEC-DOCUMENT>"
+
+	s = Sectors(None, get=Sec().get, get_text=get_text, session=Session, clock=lambda: NOW, rate=1000.0, enabled=False)
+	s.reports = {c: [(f"2026-0{1 + k}-01", f"{c}-{k}", "") for k in range(3)] for c in range(1, 5)}
+	s.scanned = NOW
+	await s._classify(Session())
+	assert s.texts() == (11, 12, 11)                     # (the -0s read the second time)
+	assert tries[sectors_mod.filing_url(1, "1-1")] == 1 + sectors_mod.TEXT_ROUNDS
+	assert "5 earnings reports' texts not read (5 TimeoutError" in caplog.text
+	assert "1 earnings reports' texts still not read (1 TimeoutError" in caplog.text
+	assert s.texts_text().startswith("11 of 12 read (91 %)")
+	s.reports[1][1] = ("2026-02-01", "1-1", "results")
+	s._counts = None
+	assert s.texts_text() == "all read"
+	big = Sectors(None, get=Sec().get, get_text=get_text, session=Session, clock=lambda: NOW, enabled=False)
+	big.reports = {1: [(f"2026-01-01", f"b-{k}", "results" if k else "") for k in range(1000)]}
+	assert "(99 %)" in big.texts_text()                  # (999 of 1,000: not rounded up to 100 %)

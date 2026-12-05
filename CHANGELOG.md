@@ -15,6 +15,8 @@ What each version brings, for users. The build writes the section of the version
   deliveries, slides for investors, a call's transcript days later, royalty trusts' monthly distributions,
   preliminary results weeks before the report) are left out. The ten years kept are read in the background,
   newest first, some 150,000 filings in about 5 hours, the log saying how far; until then they are sent as before.
+  A filing that could not be read (a timeout, a dropped connection) is asked again at the end, up to three times,
+  the log saying why; 100 % is shown only when every one is read.
 - **Cache tab** (was Bar Cache): beside the bars kept per data source, what was read from SEC EDGAR (companies,
   earnings reports, the file's size; Clear reads them anew) and the asset kinds from Nasdaq Trader's directory.
 - **Sectors and industries**: the list of assets gives each company's sector (technology, health care, financial,

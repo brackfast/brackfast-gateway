@@ -74,6 +74,8 @@ PROGRESS_EVERY = 5                        # a line in the log every SAVE_EVERY *
 TEXTS_PROGRESS = 1_000                    # reports' texts: a line in the log every this many (some 2 min)
 TEXTS_AT_ONCE = 12                        # reports' texts asked at once (each answer takes ~0.5 s, some seconds:
                                           # one at a time read 2 a second, 17 h for them all; at once RATE, ~4.5 h)
+TEXT_ROUNDS = 3                           # texts not read (a timeout, a dropped connection): asked again this often
+TEXT_ROUND_PAUSE = 30.0                   # s before each such round, at the end of the reading
 
 # SIC code ranges -> our sector, the first range that holds the code (so the exceptions come first)
 _RANGES: tuple[tuple[int, int, str], ...] = (
@@ -572,7 +574,7 @@ class Sectors:
 		left = self.texts_left()
 		after = "" if left is None else (f", about {left / 3600:.1f} h left" if left >= 5400 else
 			f", about {max(1, round(left / 60))} min left")
-		return f"{read:,} of {total:,} read ({100 * read / total:.0f} %){after}"
+		return f"{read:,} of {total:,} read ({100 * read // total} %){after}"    # (100 % only when all are)
 
 	def _pending(self) -> list[tuple[str, int, str]]:
 		"""The reports whose text has not been read yet: (when, CIK, accession), the newest first."""
@@ -744,9 +746,10 @@ class Sectors:
 		self.companies[cik] = (str(data.get("sic") or ""), str(data.get("sicDescription") or ""), self.clock())
 		self._fresh.discard(cik)
 
-	async def _kind(self, session: Any, cik: int, number: str) -> str:
+	async def _kind(self, session: Any, cik: int, number: str, errors: dict[str, list] | None = None) -> str:
 		"""A report's kind from its filing's text (``kind_of_filing``); "unknown" where the SEC has no such file; ""
-		when it could not be read now (tried again later)."""
+		when it could not be read now (asked again: ``_read_texts``), its error in ``errors`` (kind -> [count, an
+		example])."""
 		try:
 			return kind_of_filing(await self._ask(session, filing_url(cik, number), text=True))
 		except Missing:
@@ -754,7 +757,11 @@ class Sectors:
 		except Refused:
 			raise
 		except Exception as exc:
-			self.log.debug("sectors: filing %s of CIK %d not read: %s", number, cik, exc)
+			self.log.debug("sectors: filing %s of CIK %d not read: %r", number, cik, exc)
+			if errors is not None:
+				why = type(exc).__name__ + (f" {exc.status}" if getattr(exc, "status", None) else "")
+				seen = errors.setdefault(why, [0, f"{number} of CIK {cik}: {exc!r}"])
+				seen[0] += 1
 			return ""
 
 	async def _classify(self, session: Any) -> None:
@@ -775,10 +782,11 @@ class Sectors:
 
 	async def _read_texts(self, session: Any, pending: list[tuple[str, int, str]], started: float) -> None:
 		"""TEXTS_AT_ONCE workers, each the next report when its last one is read (the requests still start RATE a
-		second at most: ``_ask``); a look for new reports when it is due goes in between."""
-		left = iter(enumerate(pending))
-		counts = {"done": 0, "failed": 0, "taken": 0}
+		second at most: ``_ask``); a look for new reports when it is due goes in between. Those not read (a timeout, a
+		dropped connection) asked again at the end, TEXT_ROUNDS times, TEXT_ROUND_PAUSE apart, the log saying why."""
+		counts = {"done": 0, "taken": 0}
 		looking = [False]
+		errors: dict[str, list] = {}
 
 		async def look() -> None:
 			now = self.clock()
@@ -805,44 +813,68 @@ class Sectors:
 			finally:
 				looking[0] = False
 
-		async def worker() -> None:
-			for k, (_when, cik, number) in left:      # (one iterator: each report once)
-				await look()
-				counts["taken"] = max(counts["taken"], k + 1)
-				self._reading = (started, counts["taken"], len(pending))
-				if not any(r[1] == number and not r[2] for r in self.reports.get(cik) or ()):
-					continue
-				kind = await self._kind(session, cik, number)
-				if not kind:
-					counts["failed"] += 1
-					continue
-				reports = self.reports.get(cik) or []
-				i = next((i for i, r in enumerate(reports) if r[1] == number), None)
-				if i is None or reports[i][2]:
-					continue
-				reports[i] = (reports[i][0], number, kind)
-				counts["done"] += 1
-				self.version += 1
-				if counts["done"] % SAVE_EVERY == 0:
-					self._save()
-				if counts["done"] % TEXTS_PROGRESS == 0:
-					self._counts = None
-					self.log.info("sectors: earnings reports' texts %s; %d results so far", self.texts_text(),
-						self.texts()[2])
+		async def read(items: list[tuple[str, int, str]], first: bool) -> list[tuple[str, int, str]]:
+			"""The texts of ``items`` -> those not read now."""
+			left = iter(enumerate(items))
+			failed: list[tuple[str, int, str]] = []
 
-		workers = [asyncio.ensure_future(worker()) for _ in range(TEXTS_AT_ONCE)]
-		try:
-			await asyncio.gather(*workers)
-		finally:
-			for w in workers:
-				w.cancel()
-		done, failed = counts["done"], counts["failed"]
+			async def worker() -> None:
+				for k, item in left:      # (one iterator: each report once)
+					_when, cik, number = item
+					await look()
+					if first:
+						counts["taken"] = max(counts["taken"], k + 1)
+						self._reading = (started, counts["taken"], len(pending))
+					if not any(r[1] == number and not r[2] for r in self.reports.get(cik) or ()):
+						continue
+					kind = await self._kind(session, cik, number, errors)
+					if not kind:
+						failed.append(item)
+						continue
+					reports = self.reports.get(cik) or []
+					i = next((i for i, r in enumerate(reports) if r[1] == number), None)
+					if i is None or reports[i][2]:
+						continue
+					reports[i] = (reports[i][0], number, kind)
+					counts["done"] += 1
+					self.version += 1
+					if counts["done"] % SAVE_EVERY == 0:
+						self._save()
+					if counts["done"] % TEXTS_PROGRESS == 0:
+						self._counts = None
+						self.log.info("sectors: earnings reports' texts %s; %d results so far", self.texts_text(),
+							self.texts()[2])
+
+			workers = [asyncio.ensure_future(worker()) for _ in range(min(TEXTS_AT_ONCE, len(items)))]
+			try:
+				await asyncio.gather(*workers)
+			finally:
+				for w in workers:
+					w.cancel()
+			return failed
+
+		def why() -> str:
+			return "; ".join(f"{n} {kind} (e.g. {example})" for kind, (n, example) in
+				sorted(errors.items(), key=lambda e: -e[1][0])[:3])
+
+		failed = await read(pending, True)
+		for attempt in range(TEXT_ROUNDS):
+			if not failed:
+				break
+			self.log.info("sectors: %d earnings reports' texts not read (%s), asked again in %.0f s (%d of %d)",
+				len(failed), why(), TEXT_ROUND_PAUSE, attempt + 1, TEXT_ROUNDS)
+			errors.clear()
+			await asyncio.sleep(TEXT_ROUND_PAUSE)
+			failed = await read(sorted(failed, reverse=True), False)
+		self._save()
 		self._reading = None
 		self._counts = None
-		read, total, results = self.texts()
-		self.log.info("sectors: earnings reports' texts read in %.0f min: %d now, %d not read now (tried again later); "
-			"%s; %d of the %d reports kept are results", (time.monotonic() - started) / 60, done, failed,
-			self.texts_text(), results, total)
+		_read, total, results = self.texts()
+		self.log.info("sectors: earnings reports' texts read in %.0f min: %d now; %s; %d of the %d reports kept are "
+			"results", (time.monotonic() - started) / 60, counts["done"], self.texts_text(), results, total)
+		if failed:
+			self.log.warning("sectors: %d earnings reports' texts still not read (%s), asked again at the next "
+				"reading (when the gateway's asset list is next asked for)", len(failed), why())
 
 	async def _fill(self) -> None:
 		started, fetched, failed, version, routine = time.monotonic(), 0, 0, self.version, []
