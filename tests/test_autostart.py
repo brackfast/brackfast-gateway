@@ -31,6 +31,10 @@ def test_lock_released_when_the_process_ends(tmp_path):
 	finally:
 		p.kill()
 		p.wait()
+	for _ in range(60):                                             # Windows lets it go a moment after the process
+		if not autostart.held(4998, tmp_path):
+			break
+		time.sleep(0.05)
 	assert not autostart.held(4998, tmp_path)                       # killed: the system let it go
 
 
