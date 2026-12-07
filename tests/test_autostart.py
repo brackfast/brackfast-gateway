@@ -81,7 +81,7 @@ def test_ensure_starts_one_only_when_none_is_there(tmp_path):
 		other.stop()                                                  # not its gateway: nothing happens
 		assert starter.started.poll() is None
 	finally:
-		starter.stop(wait=0.1)                                        # not listening: ended
+		starter.stop()                                                # not listening: ended
 	assert starter.started is None
 
 

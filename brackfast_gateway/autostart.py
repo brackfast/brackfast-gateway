@@ -4,8 +4,8 @@ An app calls ``GatewayStarter.ensure()`` at its start: when nothing answers on t
 that port's lock (one waiting at its login dialog does not listen yet), it starts one as a separate process: the same
 Python, ``-m brackfast_gateway --port N --owner <the app's pid>``. The keys stay in the gateway; the app never sees
 them. The gateway started so ends by itself once its owner has exited and no client has been connected for a while
-(``OwnerWatch``, in the gateway), so another app still using it keeps it; ``stop()`` only waits for that, and ends the
-process only when it is still there long after. A gateway the user started (no ``--owner``) is never stopped by an app.
+(``OwnerWatch``, in the gateway), so another app still using it keeps it; the app's ``stop()`` at its end leaves a
+serving gateway to that and ends only one that does not listen (its login never done). A gateway the user started (no ``--owner``) is never stopped by an app.
 
 Standard library only: the apps import it without the gateway's own dependencies.
 """
@@ -25,7 +25,7 @@ log = logging.getLogger("brackfast_gateway.autostart")
 LOCAL = ("127.0.0.1", "localhost", "::1", "")
 RETRY_AFTER = 5.0                  # the connection down this long: ensure() again
 RETRY_EVERY = 30.0                 # ... at most this often
-STOP_WAIT = 10.0                   # stop(): the started gateway ends by itself, else it is ended after this
+STOP_WAIT = 10.0                   # stop(): a gateway ended (not listening) is waited for this long
 OWNER_CHECK = 2.0                  # OwnerWatch: whether the owner is alive, this often
 OWNER_IDLE = 10.0                  # ... the owner gone and no client this long: the gateway stops
 
@@ -226,19 +226,21 @@ class GatewayStarter:
 		if now - self._down_since >= RETRY_AFTER and now - self._last_try >= RETRY_EVERY:
 			self.ensure()
 
-	def stop(self, wait: float = STOP_WAIT) -> None:
-		"""The app ends: only a gateway it started is its business. That one ends by itself once no client is left
-		(OwnerWatch); this waits a moment for it and ends it only when it is still there with nobody connected."""
+	def stop(self) -> None:
+		"""The app ends: only a gateway it started is its business. One that serves ends by itself once this app has
+		exited and no client is left (OwnerWatch, in the gateway: nothing to wait for here, the app is still alive);
+		one not listening (its login never done) serves nobody and is ended now."""
 		p, self.started = self.started, None
 		if p is None or p.poll() is not None:
 			return
+		if answers(self.host, self.port, 0.2):
+			log.info("the gateway (pid %d) stays until its clients are gone", p.pid)
+			return
+		p.terminate()
 		try:
-			p.wait(timeout=wait)
+			p.wait(timeout=STOP_WAIT)
 		except subprocess.TimeoutExpired:
-			if not answers(self.host, self.port, 0.2):
-				p.terminate()                         # ours, not listening (a login never done): nobody uses it
-			else:
-				log.info("the gateway (pid %d) stays: it ends itself once its clients are gone", p.pid)
+			log.warning("the gateway (pid %d) did not end", p.pid)
 
 
 class OwnerWatch:
