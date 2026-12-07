@@ -79,11 +79,12 @@ class MarketDataClient(RestClient):
 
 	# -- news ---------------------------------------------------------------------
 
-	async def get_news(self, symbols: Iterable[str] | str, *, limit: int = 50, start: datetime | None = None) -> list[NewsArticle]:
-		"""The newest stories about ``symbols`` (none: all of them) (from ``start`` on), newest first, without their
-		content: ``limit`` at most, in pages of 50 (Alpaca's most)."""
+	async def get_news(self, symbols: Iterable[str] | str, *, limit: int = 50, start: datetime | None = None,
+			end: datetime | None = None) -> list[NewsArticle]:
+		"""The newest stories about ``symbols`` (none: all of them) (from ``start`` on, up to ``end``), newest first,
+		without their content: ``limit`` at most, in pages of 50 (Alpaca's most)."""
 		params = {"symbols": _symbols(symbols) or None, "limit": max(1, min(limit, 50)), "sort": "desc", "include_content": False,
-			"start": start}
+			"start": start, "end": end}
 		out: list[NewsArticle] = []
 		async for page in self.pages("/v1beta1/news", params, NewsPage):
 			out.extend(page.news)

@@ -98,6 +98,10 @@ async def test_news_asked_newest_first(fake):
 	assert asked[1]["page_token"] == "abc" and len(asked) == 2 and len(found) == 2       # pages until the limit
 	assert found[0].id == 24843171 and found[0].symbols == ["AAPL"] and found[0].created_at.hour == 14
 	asked.clear()
+	await client.get_news(["AAPL"], limit=1, start=datetime(2026, 11, 25, 5, tzinfo=timezone.utc),
+		end=datetime(2026, 11, 25, 14, 30, tzinfo=timezone.utc))               # a past time span
+	assert asked[0]["end"] == "2026-11-25T14:30:00Z"
+	asked.clear()
 	await client.get_news([], limit=1)                                         # all news: no symbols parameter
 	assert "symbols" not in asked[0]
 	await client.close()

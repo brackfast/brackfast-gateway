@@ -163,6 +163,9 @@ class GetNews(Message, tag="get_news"):
 	symbols: list[str]                  # required, so that [] is sent too (a default is left out on the wire, and the
 	limit: int = 50                     # first gateway with news, 0.5.2.dev9, could not read a request without it)
 	start: datetime | None = None
+	end: datetime | None = None         # up to then (None: now); only where ``Welcome.features`` has "news_range"
+	                                    # (2026-12-07, Brackfast Brunch: a past day's stories; a gateway without it
+	                                    # ignores the field and answers the newest)
 
 
 class GetEarnings(Message, tag="get_earnings"):
@@ -195,7 +198,7 @@ class Welcome(Message, tag="welcome"):
 	account: str                        # account number
 	# what this gateway can answer beyond the first protocol 3 (older gateways send none; older clients ignore it):
 	# "assets" (GetAssets), "snapshots" (GetSnapshots with symbols), "market_snapshot" (GetSnapshots without),
-	# "symbol_search" (SearchSymbols), "news" (GetNews), "bars_many" (GetBarsMany), "earnings" (GetEarnings),
+	# "symbol_search" (SearchSymbols), "news" (GetNews), "news_range" (GetNews.end), "bars_many" (GetBarsMany), "earnings" (GetEarnings),
 	# "scanner" (GetScan)
 	features: list[str] = msgspec.field(default_factory=list)
 

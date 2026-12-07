@@ -784,7 +784,13 @@ class GatewayCore:
 			client.send(News(request_id=cmd.request_id, text="no symbols"))
 			return
 		try:
-			items = await fetch(symbols, max(1, min(cmd.limit, NEWS_MAX)), cmd.start)
+			if cmd.end is not None:
+				if "news_range" not in getattr(self.market, "features", ()):
+					client.send(News(request_id=cmd.request_id, text=f"{self.market.provider}: no news of a past time span"))
+					return
+				items = await fetch(symbols, max(1, min(cmd.limit, NEWS_MAX)), cmd.start, cmd.end)
+			else:
+				items = await fetch(symbols, max(1, min(cmd.limit, NEWS_MAX)), cmd.start)
 		except Exception as exc:
 			self.log.warning("news failed: %s", exc)
 			client.send(News(request_id=cmd.request_id, text=str(exc)))

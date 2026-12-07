@@ -70,7 +70,7 @@ class StubAlpaca:
 					for s in symbols if s != "S001"}
 				return msgspec.convert(body, dict[str, Snapshot])
 
-			async def get_news(self, symbols, limit=50, start=None):
+			async def get_news(self, symbols, limit=50, start=None, end=None):
 				outer.news.append((list(symbols), limit, start))
 				return msgspec.convert([{"id": 7, "headline": "S002 rises", "created_at": "2026-11-24T18:00:00Z",
 					"symbols": ["S002"], "source": "benzinga", "url": "https://x/7"}], list[NewsArticle])
@@ -297,6 +297,18 @@ async def test_the_gateway_answers_news():
 	assert asked[-1] == (500, None)                                             # NEWS_MAX at most
 	await GatewayCore._get_news(core, GetNews(request_id=6, symbols=["AAPL"], start=NOW), client)
 	assert asked[-1] == (50, NOW)
+	await GatewayCore._get_news(core, GetNews(request_id=8, symbols=["AAPL"], start=NOW, end=NOW), client)
+	assert "past time span" in sent[-1].text and asked[-1] == (50, NOW)        # a source without "news_range": not asked
+	ranged = []
+
+	async def get_news_range(symbols, limit, start, end=None):
+		ranged.append((limit, start, end))
+		return []
+
+	both = SimpleNamespace(provider="Alpaca", features=("news", "news_range"), get_news=get_news_range)
+	core2 = SimpleNamespace(market=both, log=core.log)
+	await GatewayCore._get_news(core2, GetNews(request_id=9, symbols=["AAPL"], limit=100, start=NOW, end=NOW), client)
+	assert ranged == [(100, NOW, NOW)] and not sent[-1].text
 	await GatewayCore._get_news(core, GetNews(request_id=7, symbols=[]), client)    # no symbols: the whole market's
 	assert sent[-1].items[0].headline == "Market up" and not sent[-1].text
 	await GatewayCore._get_news(core, GetNews(request_id=2, symbols=["BAD"]), client)
