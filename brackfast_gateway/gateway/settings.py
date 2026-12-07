@@ -18,14 +18,19 @@ from ..protocol import PORT
 log = logging.getLogger("brackfast_gateway.settings")
 
 
-# data_source -> its name in the window
-SOURCES = {"alpaca": "Alpaca"}    # "yahoo" and "massive" until 2026-11-30: removed (Massive to come back, tested)
+# data_source -> its name in the window: the broker and its market data (Interactive Brokers since 2026-12-07)
+SOURCES = {"alpaca": "Alpaca", "ibkr": "Interactive Brokers"}    # "yahoo" and "massive" until 2026-11-30: removed
+IB_CLIENT_ID = 31                         # Brackfast Orders' id at IB before the gateway took IB over: orders placed
+                                          # then stay changeable (IB lets only the placing client id change them)
 
 
 # settings only some data sources have (the others: every source); the window shows a setting only for its sources
 ONLY = {
 	"stock_feed": ("alpaca",),               # Alpaca's feeds
-	"simulate": ("alpaca",),                 # a choice only where there is a real account; else always simulated
+	"simulate": ("alpaca",),                 # a simulated account on Alpaca's prices (not on IB's yet)
+	"ib_host": ("ibkr",),                    # where IB Gateway / TWS runs, its API port, the gateway's client id there
+	"ib_port": ("ibkr",),
+	"ib_client_id": ("ibkr",),
 }
 
 
@@ -35,8 +40,11 @@ def applies(setting: str, source: str) -> bool:
 
 
 class GatewaySettings(msgspec.Struct, kw_only=True):
-	data_source: str = "alpaca"              # where the market data comes from: "alpaca" (with its account); another
-	                                         # ("yahoo", "massive": removed 2026-11-30) becomes "alpaca"
+	data_source: str = "alpaca"              # the broker and its market data: "alpaca" | "ibkr"; another ("yahoo",
+	                                         # "massive": removed 2026-11-30) becomes "alpaca"
+	ib_host: str = "127.0.0.1"               # IB Gateway / TWS (data_source "ibkr"); the login there decides the account
+	ib_port: int = 4002                      # IB Gateway 4002 paper, 4001 live; TWS 7497 paper, 7496 live
+	ib_client_id: int = IB_CLIENT_ID         # the gateway's id at IB: only it can change the orders it placed
 	stock_feed: str = ""                     # "" = the account config's stock_feed
 	port: int = 0                            # 0 = the default port (4102, paper and live)
 	local_only: bool = True                  # listen on 127.0.0.1 only, else on all interfaces

@@ -1,6 +1,7 @@
 The Brackfast Gateway (formerly the Alpaca Gateway) runs on your computer between your trading
-programs and the market: your Alpaca account (https://alpaca.markets), or a simulated account on
-Alpaca's prices. It is the only program that holds your Alpaca API key. Your trading
+programs and the market: your Alpaca account (https://alpaca.markets), your Interactive Brokers
+account (through IB Gateway or TWS), or a simulated account on Alpaca's prices. It is the only program
+that holds your Alpaca API key, and the only one connected to IB. Your trading
 programs connect to the gateway, and the gateway places their orders and passes on account
 updates and market data.
 
@@ -151,6 +152,30 @@ The same tab lists what the gateway reads from SEC EDGAR for screeners: each com
 earnings reports of the last ten years (`sec-sectors.json` beside the settings; read in the background,
 the first time some 20 minutes; Clear reads it anew), and the asset kinds (stock, ETF ...) from Nasdaq
 Trader's symbol directory, kept in memory only.
+
+
+INTERACTIVE BROKERS
+-------------------
+
+Settings (the gear), tab Gateway, Broker "Interactive Brokers", then restart the gateway. Instead of
+Alpaca it now uses your IB account and IB's market data:
+
+1. Start IB Gateway (or TWS) and log in there, to your paper account (or the live one, with a gateway
+   started for live). The gateway refuses a login of the other kind.
+2. In IB Gateway / TWS: Configure, Settings, API: "Enable ActiveX and Socket Clients" (TWS), the
+   socket port, and "Allow connections from localhost only".
+3. In the gateway's settings: IB host (127.0.0.1), IB port (IB Gateway 4002 paper, 4001 live; TWS
+   7497 paper, 7496 live) and the client id (31).
+
+The client id: IB lets only the program (client id) that placed an order change or cancel it. Your
+trading programs all go through the gateway, so they share its id and see and change the same orders.
+Keep it; a program of your own connected to IB directly needs another id.
+
+With IB there are charts (history, live quotes and bars), orders, the symbol search, news (where your
+IB account has news subscriptions) and earnings reports. A screener's data (all symbols at once) needs
+Alpaca. Without a market data subscription at IB, prices are 15 minutes late.
+
+When IB Gateway is not running yet, the gateway waits for it and connects as soon as it can.
 
 
 SIMULATED ACCOUNT

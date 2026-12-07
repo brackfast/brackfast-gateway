@@ -1,7 +1,7 @@
 [project]
 name = "brackfast-gateway"
 dynamic = ["version"]            # from the git tag (vX.Y.Z), see [tool.hatch.version]
-description = "Brackfast Gateway: a local gateway between trading apps and brokers / market data sources (Alpaca, a simulated account)"
+description = "Brackfast Gateway: a local gateway between trading apps and brokers / market data sources (Alpaca, Interactive Brokers, a simulated account)"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

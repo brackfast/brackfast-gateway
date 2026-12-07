@@ -6,6 +6,14 @@ What each version brings, for users. The build writes the section of the version
 
 ## Unreleased
 
+- **Interactive Brokers**: Settings, Gateway tab, Broker "Interactive Brokers" (or `--broker ibkr`): the gateway
+  connects to IB Gateway / TWS (you start it and log in there) for the account, the orders and the market data. Its
+  host, port and client id are settings (127.0.0.1, 4002, 31). Brackets (market, limit, stop, stop limit entries),
+  OCOs, replace, cancel, close position and flatten; history through the bar cache (`ib.sqlite`), live quotes and
+  bars, the symbol search, news (where the account has IB news providers) and earnings reports. A paper gateway
+  refuses a live IB login. This moved here from Brackfast Orders (with `ibkrio`, now MIT in the gateway): the
+  gateway is the only IB client, so every app sees and changes the same orders. Older clients are not affected
+  (`welcome.broker` is `ibkr`).
 - **Started by the apps**: Brackfast Orders (and later Charts and the Simulator) bring the gateway along and start
   it when none runs on its port. Started so, its window opens minimized (unless it asks for the keys), and it ends
   by itself once that app has closed and no client is connected any more. A gateway started by hand is never

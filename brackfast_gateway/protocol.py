@@ -179,7 +179,7 @@ class Welcome(Message, tag="welcome"):
 	every working Order (and the orders that finished today)."""
 	protocol: int
 	gateway: str                        # name and version, e.g. "brackfastgw 0.1.0"
-	broker: str                         # "alpaca"
+	broker: str                         # "alpaca" | "ibkr" | "simulated"
 	environment: str                    # "paper" | "live"
 	account: str                        # account number
 	# what this gateway can answer beyond the first protocol 3 (older gateways send none; older clients ignore it):

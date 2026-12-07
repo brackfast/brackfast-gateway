@@ -13,3 +13,6 @@ dist/
 # window layout written by imgui
 *.ini
 build/
+
+# reports of tools/ib_data_test.py
+paper-reports/

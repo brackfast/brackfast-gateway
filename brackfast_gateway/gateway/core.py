@@ -2,7 +2,7 @@
 
 Clients connect to ws://host:port/, send Hello, get Welcome and the current state (Status,
 Account, Positions, Orders), then every change. Commands are checked here before they reach
-Alpaca; each one is answered with a Reply. See PROTOCOL.md.
+the broker (Alpaca, Interactive Brokers, or the simulated account); each one is answered with a Reply. See PROTOCOL.md.
 """
 from __future__ import annotations
 
@@ -116,11 +116,16 @@ class GatewayCore:
 	def __init__(self, alpaca: Alpaca | None = None, *, host: str = "127.0.0.1", port: int = 4102,
 			refresh: float = 5.0, order_poll: float = 1.0, quote_interval: float = 0.1, bar_interval: float = 0.25,
 			simulation: Simulation | None = None, bar_cache: BarCache | None = None, market: Any = None,
-			sectors: Any = None, log: logging.Logger | None = None) -> None:
+			sectors: Any = None, broker: Any = None, log: logging.Logger | None = None) -> None:
 		"""``alpaca``: the account and the market data at Alpaca. ``market`` instead: another data source (an object
-		with ``MarketRelay``'s methods: a market data source of its own); it has no account, so the account is simulated."""
+		with ``MarketRelay``'s methods: a market data source of its own); without ``broker`` it has no account, so the
+		account is simulated. ``broker`` with ``market``: a broker of its own (``broker.Broker``, as ib.IBBroker with
+		ib.IBMarket); the core sets its callbacks (on_order, on_fill, on_state, and on_event / on_account where it has
+		them)."""
 		if (alpaca is None) == (market is None):
 			raise ValueError("either alpaca or market")
+		if broker is not None and (market is None or simulation is not None):
+			raise ValueError("a broker comes with its market, without simulation")
 		self.alpaca = alpaca
 		self.host = host
 		self.port = port
@@ -138,13 +143,21 @@ class GatewayCore:
 				bar_interval=bar_interval, cache=bar_cache, sectors=sectors)
 		else:
 			market.publish = self._publish_market
-			simulation = simulation or Simulation()
+			if broker is None:
+				simulation = simulation or Simulation()
 		market.on_state = self._stream_state      # its stream connected / disconnected
 		self.market = market
-		self.environment = alpaca.environment if alpaca is not None else "paper"
+		self.environment = alpaca.environment if alpaca is not None else broker.environment if broker is not None else "paper"
 		self.simulated = simulation is not None     # orders stay in the gateway (sim.py), the source gives the data only
 		self.broker: Broker
-		if simulation is not None:
+		if broker is not None:
+			broker.on_order, broker.on_fill, broker.on_state = self._on_order, self._on_fill, self._stream_state
+			if hasattr(broker, "on_event"):
+				broker.on_event = lambda level, text: self.event(level, text)
+			if hasattr(broker, "on_account"):        # the account changed outside the refresh (IB's day P/L came)
+				broker.on_account = lambda: self._spawn(self._refresh())
+			self.broker = broker
+		elif simulation is not None:
 			self.broker = SimBroker(self.market, on_order=self._on_order, on_fill=self._on_fill, file=simulation.file,
 				cash=simulation.cash, all_hours=simulation.all_hours)
 		else:
@@ -253,7 +266,7 @@ class GatewayCore:
 	def _stream_state(self) -> None:
 		trading, market = self.broker.connected, self.market.connected
 		if trading != self.status.trading_connected and self.status.state != "stopping":    # not our own stop
-			self.event("info" if trading else "warning", f"alpaca trade updates {'connected' if trading else 'disconnected'}")
+			self.event("info" if trading else "warning", f"{self.broker.name} trade updates {'connected' if trading else 'disconnected'}")
 		self._set_status()
 
 	def event(self, level: str, text: str, client: str = "") -> None:
@@ -694,15 +707,28 @@ class GatewayCore:
 
 	@property
 	def features(self) -> list[str]:
-		"""Welcome.features: the data source's, and the symbol search where it has a list of assets."""
+		"""Welcome.features: the data source's, and the symbol search where it has a list of assets (a source with a
+		search of its own, IB, names it itself)."""
 		features = list(getattr(self.market, "features", ()))
-		return features + ["symbol_search"] if "assets" in features else features
+		return features + ["symbol_search"] if "assets" in features and "symbol_search" not in features else features
 
 	async def _search_symbols(self, cmd: SearchSymbols, client: Client) -> None:
-		"""The symbols matching a symbol box's text, from the data source's list of assets (kept by the source)."""
+		"""The symbols matching a symbol box's text: the data source's own search (IB: the newest query wins, an older
+		one waiting gets no answer), else from its list of assets (kept by the source)."""
 		if "symbol_search" not in self.features:
 			client.send(Symbols(request_id=cmd.request_id, query=cmd.query, assets=[],
 				text=f"{self.market.provider}: no symbol search"))
+			return
+		search = getattr(self.market, "search_symbols", None)
+		if search is not None:
+			try:
+				found = await search(cmd.query, max(1, min(cmd.limit, 50)))
+			except Exception as exc:
+				self.log.info("symbol search %r: %s", cmd.query, exc)
+				client.send(Symbols(request_id=cmd.request_id, query=cmd.query, assets=[], text=str(exc)))
+				return
+			if found is not None:                    # None: a newer query is answered instead
+				client.send(Symbols(request_id=cmd.request_id, query=cmd.query, assets=found))
 			return
 		try:
 			assets = await self.market.get_assets()
@@ -731,7 +757,7 @@ class GatewayCore:
 		client.send(Snapshots(request_id=cmd.request_id, snapshots=snapshots, delay=delay))
 
 	async def _get_news(self, cmd: GetNews, client: Client) -> None:
-		"""The newest stories about the symbols, where the data source has news (Alpaca)."""
+		"""The newest stories about the symbols, where the data source has news (Alpaca, IB's providers)."""
 		symbols = [s.upper() for s in cmd.symbols if SYMBOL_RE.match(s.upper())]
 		fetch = getattr(self.market, "get_news", None)
 		if fetch is None or "news" not in getattr(self.market, "features", ()):

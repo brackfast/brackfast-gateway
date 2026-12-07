@@ -4,6 +4,7 @@
 	brackfast-gateway --live             # config.cfg is a live account: needs --live (the same port, 4102)
 	brackfast-gateway --headless         # no window (server, service)
 	brackfast-gateway --simulate         # a simulated account: orders stay in the gateway, Alpaca gives the market data
+	brackfast-gateway --broker ibkr      # Interactive Brokers: IB Gateway / TWS (started and logged in by the user)
 	brackfast-gateway --config other.cfg # another account file than config.cfg
 
 The account's credentials come from config.cfg in the gateway's folder (the project folder, or the
@@ -66,6 +67,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 	p.add_argument("--headless", action="store_true", help="no window")
 	p.add_argument("--simulate", action="store_true", help="a simulated account: orders stay in the gateway and fill "
 		"from Alpaca's quotes (also a setting)")
+	p.add_argument("--broker", choices=sorted(settings_mod.SOURCES), help="the broker and its market data for this start "
+		"(default from the settings: alpaca)")
+	p.add_argument("--ib", metavar="HOST:PORT", help="IB Gateway / TWS for this start (default from the settings: "
+		"127.0.0.1:4002)")
+	p.add_argument("--client-id", type=int, help="the gateway's client id at IB for this start (default from the "
+		"settings: 31)")
 	p.add_argument("--owner", type=int, default=0, metavar="PID", help="started by an app: stop once that process has "
 		"exited and no client is connected (the window starts minimized)")
 	p.add_argument("--log", default="", help="log file (default: brackfastgw-<environment>.log)")
@@ -125,9 +132,10 @@ class Launcher:
 	--port override them."""
 
 	def __init__(self, config: AlpacaConfig, *, host: str | None, port: int | None, simulate: bool = False,
-			source: str = "") -> None:
+			source: str = "", ib: str | None = None, client_id: int | None = None) -> None:
 		self.config = config
 		self.host_arg, self.port_arg, self.simulate_arg = host, port, simulate
+		self.ib_arg, self.client_id_arg = ib, client_id
 		self.source_arg = source                     # a data source for this start, whatever the setting says ("": the setting)
 		self.environment = config.environment       # the one running (or to start)
 		self.core: GatewayCore | None = None
@@ -136,14 +144,20 @@ class Launcher:
 		self.was_ready = False
 
 	def needs_login(self) -> bool:
-		"""Alpaca's keys are needed and config.cfg has none: the window asks for them."""
-		return self.config.credentials is None and data_source(self.config.environment, self.source_arg) == "alpaca"
+		"""Alpaca's keys are needed and config.cfg has none: the window asks for them. (IB: the user logs in at IB
+		Gateway / TWS, nothing to ask.)"""
+		return self.config.credentials is None and self.source() == "alpaca"
+
+	def source(self, environment: str | None = None) -> str:
+		"""The broker of the next start: the command line's, else the environment's setting."""
+		return data_source(environment or self.config.environment, self.source_arg)
 
 	def start(self, credentials: Credentials | None = None, environment: str | None = None, source: str = "") -> None:
 		self.environment = environment or self.config.environment
 		config = msgspec.structs.replace(self.config, environment=self.environment,
 			credentials=credentials or self.config.credentials)
-		self.core = core = make_core(config, self.host_arg, self.port_arg, self.simulate_arg, source or self.source_arg)
+		self.core = core = make_core(config, self.host_arg, self.port_arg, self.simulate_arg, source or self.source_arg,
+			ib=self.ib_arg, client_id=self.client_id_arg)
 		self.error, self.was_ready = None, False
 
 		def serve() -> None:
@@ -180,13 +194,24 @@ def data_source(environment: str, source: str = "") -> str:
 	return source if source in settings_mod.SOURCES else "alpaca"
 
 
+def parse_ib(text: str) -> tuple[str, int]:
+	"""--ib HOST:PORT -> (host, port); ValueError when it is not one."""
+	host, sep, port = text.strip().rpartition(":")
+	if not sep or not host or not port.isdigit():
+		raise ValueError(f"--ib {text!r}: HOST:PORT, as 127.0.0.1:4002")
+	return host, int(port)
+
+
 def make_core(config: AlpacaConfig, host: str | None, port: int | None, simulate: bool = False,
-		source: str = "") -> GatewayCore:
+		source: str = "", *, ib: str | None = None, client_id: int | None = None) -> GatewayCore:
 	"""The gateway for an account: host, port and data feed from its environment's settings, unless
 	given on the command line. ``simulate`` (or the setting): a simulated account, kept next to the settings.
-	``source``: the data source for this start ("": the setting; Alpaca is the only one since 2026-11-30)."""
+	``source``: the broker and data source for this start ("": the setting): "alpaca", or "ibkr" (Interactive
+	Brokers through IB Gateway / TWS at ``ib`` HOST:PORT / ``client_id``, else the settings')."""
 	log = logging.getLogger("brackfast_gateway")
 	settings = settings_mod.load(config.environment)
+	if data_source(config.environment, source) == "ibkr":
+		return make_ib_core(config, settings, host, port, ib=ib, client_id=client_id)
 	host = host or settings.host
 	port = port or settings.port_for(config.environment)
 	intervals = dict(quote_interval=max(10, settings.quote_interval_ms) / 1000,
@@ -211,6 +236,32 @@ def make_core(config: AlpacaConfig, host: str | None, port: int | None, simulate
 	sectors = Sectors(settings_mod.sectors_file())     # the assets' sectors from SEC EDGAR, kept beside the settings
 	return GatewayCore(Alpaca(config, stock_feed=feed), host=host, port=port, simulation=simulation, bar_cache=cache,
 		sectors=sectors, **intervals)
+
+
+def make_ib_core(config: AlpacaConfig, settings: settings_mod.GatewaySettings, host: str | None, port: int | None, *,
+		ib: str | None = None, client_id: int | None = None) -> GatewayCore:
+	"""The gateway on Interactive Brokers: IB Gateway / TWS (the user starts it and logs in there) for the account and
+	the market data. The environment is the gateway's (paper, or live with --live): ibkrio refuses an account of the
+	other kind. History kept in the bar cache's file "ib"; the earnings reports from SEC EDGAR as with Alpaca."""
+	from . import ib as ib_mod
+	log = logging.getLogger("brackfast_gateway")
+	host = host or settings.host
+	port = port or settings.port_for(config.environment)
+	ib_host, ib_port = parse_ib(ib) if ib else (settings.ib_host.strip() or "127.0.0.1", settings.ib_port)
+	cid = settings.ib_client_id if client_id is None else client_id
+	cache = BarCache(settings_mod.bar_cache_folder(), max_mb=max(10, settings.bar_cache_mb), enabled=settings.bar_cache,
+		clock=ib_mod.cache_clock, log=logging.getLogger("brackfast_gateway.barcache"))
+	for gone in REMOVED_SOURCES:
+		cache.remove(gone)
+	if host not in ("127.0.0.1", "localhost", "::1"):
+		log.warning("listening on %s: every computer that reaches port %d can trade this account", host, port)
+	log.info("bar cache %s: %s", "on" if cache.enabled else "off", cache.file(ib_mod.CACHE_SOURCE))
+	log.info("brackfastgw %s, Interactive Brokers (%s) at %s:%d as client id %d, ws://%s:%d/, quotes every %d ms",
+		__version__, config.environment, ib_host, ib_port, cid, host, port, settings.quote_interval_ms)
+	source = ib_mod.IBSource(ib_host, ib_port, cid, environment=config.environment)
+	market = ib_mod.IBMarket(source, quote_interval=max(10, settings.quote_interval_ms) / 1000, cache=cache,
+		sectors=Sectors(settings_mod.sectors_file()))
+	return GatewayCore(market=market, broker=ib_mod.IBBroker(source), host=host, port=port, bar_cache=cache)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -270,13 +321,19 @@ def main(argv: list[str] | None = None) -> int:
 	update_check = updates_mod.UpdateCheck()
 	if settings_mod.load(config.environment).check_updates:
 		update_check.start()                     # in the background; the window shows a newer one, headless logs it
-	source = ""
+	source = args.broker or ""
+	if args.ib:
+		try:
+			parse_ib(args.ib)
+		except ValueError as exc:
+			print(f"brackfastgw: {exc}", file=sys.stderr)
+			return 2
 	if args.headless:
 		if config.credentials is None and data_source(config.environment, source) == "alpaca":
 			print(f"brackfastgw: no credentials in {cfg}: fill in key_id and secret_key (headless, nobody to ask)",
 				file=sys.stderr)
 			return 2
-		core = make_core(config, args.host, args.port, args.simulate, source)
+		core = make_core(config, args.host, args.port, args.simulate, source, ib=args.ib, client_id=args.client_id)
 		if args.owner:
 			watch_owner(args.owner, lambda: len(core.clients), core.request_stop)
 		return _run_headless(core)
@@ -286,7 +343,8 @@ def main(argv: list[str] | None = None) -> int:
 	except ImportError:
 		print("brackfastgw: the window needs imgui-bundle (pip install brackfast-gateway[ui]); or use --headless", file=sys.stderr)
 		return 2
-	launcher = Launcher(config, host=args.host, port=args.port, simulate=args.simulate, source=source)
+	launcher = Launcher(config, host=args.host, port=args.port, simulate=args.simulate, source=source, ib=args.ib,
+		client_id=args.client_id)
 	login = launcher.needs_login()
 	if not login:
 		launcher.start()                         # else the window asks for them first

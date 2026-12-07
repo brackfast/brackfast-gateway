@@ -390,9 +390,17 @@ class GatewayWindow:
 		snap = core.snapshot if core is not None else None
 		if core is None:
 			self._header(self._offline_snapshot())    # the regular view, all down, the login dialog on top
-			self._login_popup()
+			if launcher.source(self.login_env) == "ibkr":
+				self._ib_popup()
+			else:
+				self._login_popup()
 		elif snap is None:
 			imgui.text(f"starting ... ({core.status.state} {core.status.text})")
+			waiting = next((e for e in reversed(core.events) if e.level != "info"), None)
+			if waiting is not None:                  # IB Gateway / TWS not reached yet: why
+				imgui.push_text_wrap_pos(0)
+				imgui.text_colored(GREY, waiting.text)
+				imgui.pop_text_wrap_pos()
 		else:
 			self._header(snap)
 			# Clients / Log in a frame with their tabs, as Brackfast's Positions / Orders / Log (the separator above them
@@ -475,6 +483,9 @@ class GatewayWindow:
 			"bar_interval_ms": s.bar_interval_ms,
 			"check_updates": s.check_updates,
 			"data_source": s.data_source if s.data_source in settings_mod.SOURCES else "alpaca",
+			"ib_host": s.ib_host,
+			"ib_port": s.ib_port,
+			"ib_client_id": s.ib_client_id,
 			"bar_cache": s.bar_cache,
 			"bar_cache_mb": s.bar_cache_mb,
 			"simulate": s.simulate,
@@ -525,7 +536,8 @@ class GatewayWindow:
 				quote_interval_ms=f["quote_interval_ms"], bar_interval_ms=f["bar_interval_ms"],
 				check_updates=f.get("check_updates", True), simulate=f["simulate"], sim_cash=f["sim_cash"],
 				bar_cache=f["bar_cache"], bar_cache_mb=f["bar_cache_mb"], data_source=f["data_source"],
-				sim_all_hours=f["sim_all_hours"])
+				sim_all_hours=f["sim_all_hours"], ib_host=f["ib_host"].strip() or "127.0.0.1", ib_port=f["ib_port"],
+				ib_client_id=f["ib_client_id"])
 			try:
 				settings_mod.save(self._environment(), s)
 				self.form_message = "Saved. Restart the gateway to use the new settings."
@@ -576,8 +588,9 @@ class GatewayWindow:
 		shown (``settings.applies``)."""
 		f = self.form
 		self._settings_header()
-		label, label_w, field_w = self._labels("Data source", "Data feed", "Socket Port", "Quotes", "Forming bar", "At most")
-		label("Data source")
+		label, label_w, field_w = self._labels("Broker", "Data feed", "IB host", "IB port", "Client ID", "Socket Port",
+			"Quotes", "Forming bar", "At most")
+		label("Broker")
 		sources = list(settings_mod.SOURCES)
 		changed, i = imgui.combo("##data_source", sources.index(f["data_source"]), list(settings_mod.SOURCES.values()))
 		if changed:
@@ -589,6 +602,22 @@ class GatewayWindow:
 			if changed:
 				f["stock_feed"] = feeds[i]
 			imgui.text_colored(GREY, "iex: free  |  sip: all exchanges (paid)  |  delayed_sip: 15 min")
+		if settings_mod.applies("ib_host", f["data_source"]):
+			label("IB host")
+			_, f["ib_host"] = imgui.input_text("##ib_host", f["ib_host"])
+			label("IB port")
+			changed, value = imgui.input_int("##ib_port", f["ib_port"], 0, 0)
+			if changed:
+				f["ib_port"] = max(1, min(value, 65535))
+			label("Client ID")
+			changed, value = imgui.input_int("##ib_client_id", f["ib_client_id"], 0, 0)
+			if changed:
+				f["ib_client_id"] = max(0, value)
+			if imgui.is_item_hovered():
+				imgui.set_tooltip("The gateway's id at IB. Keep it: IB lets only the client id that placed an order\n"
+					"change or cancel it. Each program connected to IB needs its own id.")
+			imgui.text_colored(GREY, "Start IB Gateway or TWS and log in there; enable its API (Configure,\n"
+				"Settings, API). IB Gateway: 4002 paper, 4001 live; TWS: 7497 paper, 7496 live.")
 		label("Socket Port")
 		changed, port = imgui.input_int("##port", f["port"], 0, 0)
 		if changed:
@@ -707,7 +736,7 @@ class GatewayWindow:
 		settings = settings_mod.load(env)
 		host = launcher.host_arg or settings.host
 		port = launcher.port_arg or settings.port_for(env)
-		return SimpleNamespace(environment=env, provider="Alpaca", simulated=settings.simulate or launcher.simulate_arg, account=None, rest_ok=False, market_symbols=0, clients=[],
+		return SimpleNamespace(environment=env, provider="IB" if launcher.source(env) == "ibkr" else "Alpaca", simulated=settings.simulate or launcher.simulate_arg, account=None, rest_ok=False, market_symbols=0, clients=[],
 			feed=settings.stock_feed or launcher.config.stock_feed, address=f"ws://{host}:{port}/",
 			status=Status(state="not logged in"))
 
@@ -775,6 +804,53 @@ class GatewayWindow:
 		imgui.pop_text_wrap_pos()
 		if imgui.is_item_hovered():
 			imgui.set_tooltip(str(self.launcher.config.path))
+		self._settings_popup()                   # opened from here: nested in this dialog
+		imgui.end_popup()
+
+	def _ib_popup(self) -> None:
+		"""Interactive Brokers did not start (IB Gateway / TWS logged in to the other kind of account, ...): why, and a
+		new try. Nothing to enter: the user logs in at IB Gateway / TWS."""
+		if not imgui.is_popup_open("Log in"):
+			imgui.open_popup("Log in")
+		self._center_next()
+		if not _begin_dialog("Log in", imgui.WindowFlags_.always_auto_resize | imgui.WindowFlags_.no_move):
+			return
+		width = imgui.get_font_size() * 24
+		imgui.text("Interactive Brokers")
+		imgui.spacing()
+		imgui.align_text_to_frame_padding()
+		imgui.text("Account")
+		imgui.same_line()
+		self.login_env = "live" if self._switch(self.login_env == "live") else "paper"
+		imgui.spacing()
+		live = self.login_env == "live"
+		if live:
+			imgui.push_style_color(imgui.Col_.button, LIVE)
+			imgui.push_style_color(imgui.Col_.button_hovered, LIVE_HOVER)
+		clicked = look.button("Connect to LIVE account" if live else "Connect", imgui.ImVec2(width * 0.5, 0))
+		if live:
+			imgui.pop_style_color(2)
+		if clicked:
+			self.login_error = ""
+			self.launcher.start(environment=self.login_env)
+			imgui.close_current_popup()
+		imgui.same_line()
+		if look.button("Settings", imgui.ImVec2(width * 0.22, 0)):
+			self._open_settings()
+		imgui.same_line()
+		if look.button("Quit", imgui.ImVec2(-1, 0)):
+			hello_imgui.get_runner_params().app_shall_exit = True
+		if self.login_error:
+			imgui.spacing()
+			imgui.push_text_wrap_pos(width)
+			imgui.text_colored(RED, f"Not started: {self.login_error}")
+			imgui.pop_text_wrap_pos()
+		imgui.spacing()
+		imgui.separator()
+		imgui.push_text_wrap_pos(width)
+		imgui.text_colored(GREY, "Start IB Gateway or TWS and log in there, to a paper or live account as chosen here, "
+			"with its API enabled. Its host, port and the client id: Settings, Gateway.")
+		imgui.pop_text_wrap_pos()
 		self._settings_popup()                   # opened from here: nested in this dialog
 		imgui.end_popup()
 
