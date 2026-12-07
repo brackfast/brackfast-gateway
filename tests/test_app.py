@@ -105,3 +105,69 @@ def test_config_file_taken_from_the_alpaca_gateways_folder(tmp_path, monkeypatch
 	assert app.main([]) == 2                       # a live account without --live: stops before anything starts
 	assert (tmp_path / "brackfast-gateway" / "config.cfg").is_file()
 	assert "copied" in capsys.readouterr().err
+
+
+def test_restart_with_the_new_settings(monkeypatch):
+	"""Settings saved while the gateway runs, a restart confirmed: the gateway stops and starts again with the new
+	settings, same account and credentials; the port's instance lock moves along to a new port; a new port another
+	gateway holds: no restart. From IB to Alpaca without keys: to the login dialog."""
+	import threading
+	import msgspec
+	from brackfast_gateway import autostart
+	from brackfast_gateway.alpaca import AlpacaConfig, Credentials
+	from brackfast_gateway.gateway import settings as settings_mod
+
+	class FakeCore:
+		def __init__(self, source):
+			self.source, self.stop = source, threading.Event()
+
+		async def run(self):
+			import asyncio
+			while not self.stop.is_set():
+				await asyncio.sleep(0.01)
+
+		def request_stop(self):
+			self.stop.set()
+
+	starts = []
+
+	def make_core(config, host, port, simulate=False, source="", **_kw):
+		starts.append((config.environment, config.credentials, app.data_source(config.environment, source)))
+		return FakeCore(starts[-1][2])
+
+	monkeypatch.setattr(app, "make_core", make_core)
+
+	def wait_restarted(launcher):
+		for _ in range(500):
+			if not launcher.poll_restart():
+				return
+			threading.Event().wait(0.01)
+		raise AssertionError("not restarted")
+
+	lock = autostart.InstanceLock(4100)
+	assert lock.acquire()
+	keys = Credentials("AK", "SK")
+	launcher = app.Launcher(AlpacaConfig(credentials=None, environment="paper"), host=None, port=None, lock=lock, lock_port=4100)
+	launcher.start(keys, "paper")
+	old = launcher.core
+	settings_mod.save("paper", msgspec.structs.replace(settings_mod.load("paper"), data_source="ibkr", port=4200))
+	assert launcher.restart() == ""
+	wait_restarted(launcher)
+	assert old.stop.is_set() and launcher.core is not old and launcher.core.source == "ibkr"
+	assert starts[-1] == ("paper", keys, "ibkr")
+	assert launcher.lock_port == 4200 and autostart.held(4200) and not autostart.held(4100)
+
+	other = autostart.InstanceLock(4300)                   # another gateway's port
+	assert other.acquire()
+	settings_mod.save("paper", msgspec.structs.replace(settings_mod.load("paper"), port=4300))
+	assert launcher.restart() == "a gateway already runs on port 4300"
+	assert not launcher.restarting and launcher.lock_port == 4200
+	other.release()
+
+	launcher.credentials = None                            # it ran on IB without Alpaca's keys
+	settings_mod.save("paper", msgspec.structs.replace(settings_mod.load("paper"), data_source="alpaca", port=4200))
+	n = len(starts)
+	assert launcher.restart() == ""
+	wait_restarted(launcher)
+	assert launcher.core is None and len(starts) == n        # the login dialog asks for the keys
+	launcher.lock.release()

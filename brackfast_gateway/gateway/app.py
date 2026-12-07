@@ -132,8 +132,13 @@ class Launcher:
 	--port override them."""
 
 	def __init__(self, config: AlpacaConfig, *, host: str | None, port: int | None, simulate: bool = False,
-			source: str = "", ib: str | None = None, client_id: int | None = None) -> None:
+			source: str = "", ib: str | None = None, client_id: int | None = None,
+			lock: autostart.InstanceLock | None = None, lock_port: int = 0) -> None:
 		self.config = config
+		self.lock, self.lock_port = lock, lock_port    # the instance lock on the port, moved along by a restart
+		self.credentials: Credentials | None = None   # of the last start, for a restart (memory only, as the form's)
+		self.settings: settings_mod.GatewaySettings | None = None    # the settings the running gateway started with
+		self.restarting = False
 		self.host_arg, self.port_arg, self.simulate_arg = host, port, simulate
 		self.ib_arg, self.client_id_arg = ib, client_id
 		self.source_arg = source                     # a data source for this start, whatever the setting says ("": the setting)
@@ -154,8 +159,9 @@ class Launcher:
 
 	def start(self, credentials: Credentials | None = None, environment: str | None = None, source: str = "") -> None:
 		self.environment = environment or self.config.environment
-		config = msgspec.structs.replace(self.config, environment=self.environment,
-			credentials=credentials or self.config.credentials)
+		self.credentials = credentials or self.config.credentials
+		self.settings = settings_mod.load(self.environment)
+		config = msgspec.structs.replace(self.config, environment=self.environment, credentials=self.credentials)
 		self.core = core = make_core(config, self.host_arg, self.port_arg, self.simulate_arg, source or self.source_arg,
 			ib=self.ib_arg, client_id=self.client_id_arg)
 		self.error, self.was_ready = None, False
@@ -180,6 +186,46 @@ class Launcher:
 
 	def reset(self) -> None:
 		self.core = self.thread = None
+
+	def port(self) -> int:
+		"""The socket port of the next start: the command line's, else the environment's setting."""
+		return self.port_arg or settings_mod.load(self.environment).port_for(self.environment)
+
+	def restart(self) -> str:
+		"""The running gateway stopped and started again with the settings saved meanwhile (``poll_restart`` starts it
+		once it has stopped), same account, same credentials. "" or why not (the new port another gateway's)."""
+		if self.core is None or self.restarting:
+			return ""
+		port = self.port()
+		if self.lock is not None and port != self.lock_port:
+			new = autostart.InstanceLock(port)
+			kept: autostart.InstanceLock | None = new
+			try:
+				if not new.acquire():
+					return f"a gateway already runs on port {port}"
+			except OSError as exc:                   # no lock to be had: on without one, as at the start
+				logging.getLogger("brackfast_gateway").warning("no instance lock on port %d (%s)", port, exc)
+				kept = None
+			self.lock.release()
+			self.lock, self.lock_port = kept, port
+		logging.getLogger("brackfast_gateway").info("restarting the gateway for the new settings")
+		self.restarting = True
+		self.core.request_stop()
+		return ""
+
+	def poll_restart(self) -> bool:
+		"""Each frame of the window: the gateway stopped for a restart is started again. Alpaca without keys (the
+		gateway ran on IB, nothing in config.cfg): to the login dialog instead. True while a restart is going on."""
+		if not self.restarting:
+			return False
+		if self.thread is not None and self.thread.is_alive():
+			return True
+		self.restarting = False
+		if self.credentials is None and self.source() == "alpaca":
+			self.reset()
+		else:
+			self.start(self.credentials, self.environment)
+		return True
 
 	def stop(self) -> None:
 		if self.core is not None:
@@ -302,12 +348,12 @@ def main(argv: list[str] | None = None) -> int:
 	elif args.live:
 		config = msgspec.structs.replace(config, environment="live")    # the login form's default
 	port = args.port or settings_mod.load(config.environment).port_for(config.environment)
-	lock = autostart.InstanceLock(port)
+	lock: autostart.InstanceLock | None = autostart.InstanceLock(port)
 	try:
 		locked = lock.acquire()
 	except OSError as exc:                       # no lock to be had (a read-only folder): run without one
 		print(f"brackfastgw: no instance lock ({exc})", file=sys.stderr)
-		locked = True
+		locked, lock = True, None
 	if not locked:
 		print(f"brackfastgw: a gateway already runs on port {port}", file=sys.stderr)
 		return 2
@@ -344,7 +390,7 @@ def main(argv: list[str] | None = None) -> int:
 		print("brackfastgw: the window needs imgui-bundle (pip install brackfast-gateway[ui]); or use --headless", file=sys.stderr)
 		return 2
 	launcher = Launcher(config, host=args.host, port=args.port, simulate=args.simulate, source=source, ib=args.ib,
-		client_id=args.client_id)
+		client_id=args.client_id, lock=lock, lock_port=port)
 	login = launcher.needs_login()
 	if not login:
 		launcher.start()                         # else the window asks for them first

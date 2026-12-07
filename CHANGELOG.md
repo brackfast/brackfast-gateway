@@ -6,6 +6,9 @@ What each version brings, for users. The build writes the section of the version
 
 ## Unreleased
 
+- **Restart after Save**: settings saved while the gateway runs (another broker, port, data feed ...): it asks
+  "Restart the gateway now?"; OK stops it and starts it again with the new settings, the same account and the
+  keys entered at the login (no more quitting and starting it by hand). Cancel: they apply from the next start.
 - **Interactive Brokers**: Settings, Gateway tab, Broker "Interactive Brokers" (or `--broker ibkr`): the gateway
   connects to IB Gateway / TWS (you start it and log in there) for the account, the orders and the market data. Its
   host, port and client id are settings (127.0.0.1, 4002, 31). Brackets (market, limit, stop, stop limit entries),

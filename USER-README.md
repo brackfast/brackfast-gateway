@@ -110,8 +110,9 @@ SETTINGS
 --------
 
 Click the gear in the window's title bar (its About tab shows the version and the software the
-gateway uses). Paper and live have separate settings. Click Save, then
-restart the gateway: the new settings apply from the next start.
+gateway uses). Paper and live have separate settings. Click Save: while the gateway runs it
+asks whether to restart now (the new settings apply from the next start). OK restarts it with
+the same account; connected clients lose their connection meanwhile.
 
 - Data feed: where the market data comes from.
     iex          free, from the IEX exchange only
@@ -157,7 +158,7 @@ Trader's symbol directory, kept in memory only.
 INTERACTIVE BROKERS
 -------------------
 
-Settings (the gear), tab Gateway, Broker "Interactive Brokers", then restart the gateway. Instead of
+Settings (the gear), tab Gateway, Broker "Interactive Brokers", Save, and OK to the restart. Instead of
 Alpaca it now uses your IB account and IB's market data:
 
 1. Start IB Gateway (or TWS) and log in there, to your paper account (or the live one, with a gateway
@@ -181,7 +182,7 @@ When IB Gateway is not running yet, the gateway waits for it and connects as soo
 SIMULATED ACCOUNT
 -----------------
 
-Settings, tab Simulation, "Simulated account" (then restart the gateway): orders no longer go to Alpaca. They stay
+Settings, tab Simulation, "Simulated account" (Save, and OK to the restart): orders no longer go to Alpaca. They stay
 in the gateway and fill from Alpaca's quotes; your Alpaca keys are used for the market data only.
 The account bar says SIMULATED ACCOUNT, and trading apps see a paper account named SIMULATED.
 

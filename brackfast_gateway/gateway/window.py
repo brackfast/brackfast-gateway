@@ -277,7 +277,9 @@ class GatewayWindow:
 		self.form: dict[str, str] = {}                          # the settings dialog's fields
 		self.form_message = ""
 		self.settings_requested = False
-		self.interrupts = 0                         # CTRL-C presses in the console (_interrupt)
+		self.settings_open = False                  # the settings dialog is open this frame
+		self.settings_close = False                 # closed by the next frame (a restart was confirmed)
+		self.interrupts = 0                        # CTRL-C presses in the console (_interrupt)
 		self.quitting = False
 		self.settings_pane = imgui.ImVec2(0, 0)       # the largest settings tab seen: its pane's size (all tabs take it)
 		self.title = "Brackfast Gateway"
@@ -366,7 +368,10 @@ class GatewayWindow:
 				self.quitting = True
 				log.info("CTRL-C: stopping the gateway")
 				self._quit()
-		if launcher.failed_start():
+		self.settings_open = False                  # _settings_popup: the confirmation then opens on top of it
+		if launcher.poll_restart():
+			pass                                    # stopping for a restart (Settings, Save): not the end of the window
+		elif launcher.failed_start():
 			self.login_error = str(launcher.error)              # e.g. wrong keys: back to the login form
 			launcher.reset()
 		elif launcher.thread is not None and not launcher.thread.is_alive():
@@ -413,8 +418,9 @@ class GatewayWindow:
 						imgui.end_tab_item()
 				imgui.end_tab_bar()
 			imgui.end_child()
-		self._confirm_popup()
 		self._settings_popup()
+		if not self.settings_open:                   # else drawn inside the settings dialog
+			self._confirm_popup()
 		imgui.end_child()
 		imgui.end()
 
@@ -502,6 +508,12 @@ class GatewayWindow:
 		self._center_next()
 		if not _begin_dialog("Settings", imgui.WindowFlags_.always_auto_resize):
 			return
+		if self.settings_close:                     # a restart confirmed: the settings dialog goes with its question
+			self.settings_close = False
+			imgui.close_current_popup()
+			imgui.end_popup()
+			return
+		self.settings_open = True
 		about_tab = False
 		# one frame around the tabs and the open tab's content, as Brackfast's settings (the tabs sat above a framed
 		# pane before, as if in the air)
@@ -540,15 +552,39 @@ class GatewayWindow:
 				ib_client_id=f["ib_client_id"])
 			try:
 				settings_mod.save(self._environment(), s)
-				self.form_message = "Saved. Restart the gateway to use the new settings."
-				log.info("settings saved to %s; they apply after a restart", settings_mod.path())
+				if self._needs_restart(s):
+					self.form_message = "Saved. The new settings apply after a restart."
+					log.info("settings saved to %s; they apply after a restart", settings_mod.path())
+					self._ask("Restart the gateway now?", "The new settings apply after a restart.\n"
+						"Connected clients lose their connection meanwhile.", self._restart)
+				else:
+					self.form_message = "Saved."
+					log.info("settings saved to %s", settings_mod.path())
 			except OSError as exc:
 				self.form_message = f"Not saved: {exc}"
 		imgui.end_disabled()
 		imgui.same_line()
-		if look.button("Close", imgui.ImVec2(90, 0)) or imgui.is_key_pressed(imgui.Key.escape) or _clicked_outside():
+		closing = look.button("Close", imgui.ImVec2(90, 0)) or imgui.is_key_pressed(imgui.Key.escape) or _clicked_outside()
+		if closing and self.confirm is None:            # ESC with a question open: the question's Cancel only
 			imgui.close_current_popup()                 # as Close: unsaved changes stay unsaved
+		self._confirm_popup()                          # its questions (restart, reset) on top of it
 		imgui.end_popup()
+
+	def _needs_restart(self, saved: settings_mod.GatewaySettings) -> bool:
+		"""Settings saved while the gateway runs: whether they differ from those it started with (Check for updates
+		at start aside: it is read at the start only, nothing to restart for)."""
+		started = self.launcher.settings
+		if self.launcher.core is None or started is None:
+			return False                             # at the login dialog: the next start reads them
+		return msgspec.structs.replace(saved, check_updates=started.check_updates) != started
+
+	def _restart(self) -> None:
+		"""Restart the gateway confirmed: stopped, then started again with the new settings (Launcher.poll_restart)."""
+		why = self.launcher.restart()
+		if why:
+			self.form_message = f"Not restarted: {why}."
+		else:
+			self.settings_close = True
 
 	def _pane_begin(self) -> None:
 		"""The open tab in a pane (framed with the tabs: settings_frame), as large as the largest tab seen (as Brackfast's settings): the dialog
