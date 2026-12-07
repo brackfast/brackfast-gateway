@@ -57,8 +57,12 @@ def from_name(name: str, etf: bool = False) -> str:
 	return ""
 
 
-def parse(text: str, symbol_column: str) -> dict[str, str]:
-	"""One of the directory's files -> symbol -> kind. Test issues and the trailer line left out."""
+EXCHANGES = {"A": "AMEX", "N": "NYSE", "P": "ARCA", "Z": "BATS", "V": "IEX", "Q": "NASDAQ"}   # otherlisted's codes
+
+
+def parse_listing(text: str, symbol_column: str) -> dict[str, tuple[str, str, str]]:
+	"""One of the directory's files -> symbol -> (security name, exchange, kind). Test issues and the trailer line
+	left out. The exchange: otherlisted's column (AMEX, NYSE, ARCA, BATS, IEX), else NASDAQ."""
 	lines = text.splitlines()
 	if not lines:
 		return {}
@@ -68,7 +72,8 @@ def parse(text: str, symbol_column: str) -> dict[str, str]:
 	except ValueError:
 		return {}
 	test = head.index("Test Issue") if "Test Issue" in head else -1
-	out: dict[str, str] = {}
+	where = head.index("Exchange") if "Exchange" in head else -1
+	out: dict[str, tuple[str, str, str]] = {}
 	for line in lines[1:]:
 		cells = line.split("|")
 		if len(cells) < len(head) or line.startswith("File Creation Time"):
@@ -77,7 +82,28 @@ def parse(text: str, symbol_column: str) -> dict[str, str]:
 			continue
 		symbol = cells[at].strip()
 		if symbol:
-			out[symbol] = from_name(cells[named].strip(), cells[etf] == "Y") or "stock"
+			name = cells[named].strip()
+			exchange = EXCHANGES.get(cells[where].strip(), "") if where >= 0 else "NASDAQ"
+			out[symbol] = (name, exchange, from_name(name, cells[etf] == "Y") or "stock")
+	return out
+
+
+def parse(text: str, symbol_column: str) -> dict[str, str]:
+	"""One of the directory's files -> symbol -> kind. Test issues and the trailer line left out."""
+	return {symbol: kind for symbol, (_name, _exchange, kind) in parse_listing(text, symbol_column).items()}
+
+
+async def listing(get: Callable[[str], Awaitable[str]], log: logging.Logger | None = None
+		) -> dict[str, tuple[str, str, str]]:
+	"""Nasdaq Trader's directory, both files: symbol -> (name, exchange, kind); a file that cannot be read is left
+	out (logged), so {} when neither could be."""
+	log = log or logging.getLogger("brackfast_gateway.kinds")
+	out: dict[str, tuple[str, str, str]] = {}
+	for url, column in zip(URLS, ("Symbol", "ACT Symbol")):
+		try:
+			out.update(parse_listing(await get(url), column))
+		except Exception as exc:
+			log.warning("symbol directory: %s not read: %s", url, exc)
 	return out
 
 

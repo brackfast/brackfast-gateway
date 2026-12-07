@@ -1,6 +1,6 @@
 """An in-memory stand-in for ibkrio's IBKR, for the IB tests: orders as IB keeps them (a bracket's legs held with
 their parent's id, an OCO's two orders in one group, cancels one by one), reported through the trade update
-listener; quotes / bars, history, news and the symbol search answer from what the test puts in."""
+listener; quotes / bars, history, snapshots, news and the symbol search answer from what the test puts in."""
 from __future__ import annotations
 
 import asyncio
@@ -152,6 +152,13 @@ class FakeData:
 	def __init__(self) -> None:
 		self.news: list = []
 		self.bars: dict[str, list] = {}
+		self.snapshots: dict = {}                # symbol -> ibkrio Snapshot (missing: IB does not know it)
+		self.snapshot_calls: list[str] = []
+
+	async def get_stock_snapshot(self, symbol, **_kw):
+		self.snapshot_calls.append(symbol)
+		await asyncio.sleep(0)
+		return self.snapshots.get(symbol)
 
 	async def get_news_providers(self, timeout: float = 5.0):
 		return ["BRFG"] if self.news else []

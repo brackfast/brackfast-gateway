@@ -55,3 +55,13 @@ def test_kinds_from_names_alone():
 	assert kinds.from_name("Some Corp Common Stock") == "stock"
 	assert kinds.from_name("Vanguard Total Bond Market Fund", etf=True) == "etf"     # an ETF's "Fund" is no closed-end fund
 	assert kinds.from_name("Something") == "" and kinds.from_name("") == ""
+
+
+def test_the_listing_has_names_and_exchanges():
+	async def get(url):
+		return NASDAQ if "nasdaqlisted" in url else OTHER
+
+	found = asyncio.run(kinds.listing(get))
+	assert found["AAPL"] == ("Apple Inc. - Common Stock", "NASDAQ", "stock")
+	assert found["SPY"] == ("State Street SPDR S&P 500 ETF Trust", "ARCA", "etf")
+	assert found["BRK.B"][1:] == ("NYSE", "stock") and "ZXZZT" not in found

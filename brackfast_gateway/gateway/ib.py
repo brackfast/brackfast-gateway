@@ -13,7 +13,8 @@ Three parts, as the gateway's two halves:
 - ``IBMarket`` (as ``market.MarketRelay``): history through the bar cache (file ``ib``), live quotes (throttled) and
   bars (IB's 5-second real-time bars folded by ibkrio), news of the account's IB providers, the symbol search
   (reqMatchingSymbols, about one a second: the newest query wins), and the earnings reports from SEC EDGAR (sectors.py,
-  as with Alpaca: they do not depend on the broker).
+  as with Alpaca: they do not depend on the broker). A screener's data (assets with their sectors, snapshots of a
+  watchlist or of the whole market): ``ib_screener.py``.
 
 Market data type "delayed": live where the account has a subscription, else 15 minutes delayed.
 """
@@ -21,13 +22,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable
 
 from ..protocol import (
-	FINAL, Account, AssetData, Bar, BarData, Bars, Fill, GetBars, NewsItem, Order, Position, Quote,
+	FINAL, Account, AssetData, Bar, BarData, Bars, Fill, GetBars, NewsItem, Order, Position, Quote, SnapshotData,
 )
 from ..ibkrio import IBKR
 from ..ibkrio.config import MARKET_DATA_TYPES, IBKRConfig, is_paper_account, mask_account
@@ -37,7 +39,8 @@ from ..ibkrio.models import (
 	Quote as IBQuote, ReplaceOrderRequest, StopLoss, StreamDisconnected, TakeProfit, TradeUpdate,
 )
 from ..ibkrio.models.stream import Error as IBStreamError
-from . import redact
+from . import kinds, redact
+from .ib_screener import BIG, DAY_BARS, DAYS_AT_ONCE, DayNumbers, SnapshotPump, day_numbers, part_of_day
 
 log = logging.getLogger("brackfast_gateway.ib")
 
@@ -60,6 +63,8 @@ TWS_PORTS = (7496, 7497)                         # TWS's own ports: it answers h
 CANCEL_WAIT = 10.0                               # s: until IB confirmed cancels before a close (IB rejects it meanwhile)
 WARM_DELAY = 5.0                                 # s after the start: the earnings reports' companies asked (sectors.py)
 WARM_TICK = 30 * 60.0                            # s: ... again this often (new reports; sectors.EARN_SCAN)
+ASSETS_KEEP = timedelta(hours=12)                # the symbol directory (the assets) read again after this
+ASSET_SYMBOL = re.compile(r"^[A-Z][A-Z0-9.]{0,9}$")   # what IB and the protocol can write (not Nasdaq's "ABR$D")
 
 CACHE_SOURCE = "ib"                              # the bar cache's file for IB's history (ib.sqlite)
 CACHE_SETTLE = timedelta(minutes=30)             # bars newer than this (and the cache's own 15 min) are always asked from
@@ -461,9 +466,17 @@ class IBMarket:
 	source = CACHE_SOURCE
 
 	def __init__(self, source: IBSource, *, quote_interval: float = 0.1, cache: Any = None, sectors: Any = None,
-			publish: Callable[[str, str, Any], None] = lambda kind, symbol, msg: None) -> None:
+			publish: Callable[[str, str, Any], None] = lambda kind, symbol, msg: None,
+			directory: Callable[..., Any] = kinds.listing, clock: Callable[[], datetime] = lambda: _now()) -> None:
 		from .sectors import Sectors
 		self.ib = source
+		self.directory = directory                # the assets: (get, log) -> symbol -> (name, exchange, kind) (tests: a stub)
+		self.clock = clock
+		self._assets: tuple[datetime, list[AssetData]] | None = None      # (when read, the list)
+		self._sectored: tuple[int, list[AssetData], list[AssetData]] | None = None   # (sectors' version, list, with them)
+		self._pump = SnapshotPump(lambda symbol: self.ibkr.data.get_stock_snapshot(symbol))
+		self._days: dict[str, tuple[tuple, DayNumbers]] = {}    # symbol -> (part_of_day, its numbers from daily bars)
+		self._days_gate = asyncio.Semaphore(DAYS_AT_ONCE)
 		self.cache = cache                        # a BarCache with cache_clock (None: every request goes to IB)
 		self.sectors = sectors if sectors is not None else Sectors(None, enabled=False)
 		self.publish = publish
@@ -488,8 +501,9 @@ class IBMarket:
 
 	@property
 	def features(self) -> tuple[str, ...]:
-		out = ("symbol_search", "earnings") + (("news",) if self.news else ())
-		return out if self.sectors.enabled else tuple(f for f in out if f != "earnings")
+		out = ("assets", "snapshots", "market_snapshot", "symbol_search", "sectors", "earnings") + (
+			("news",) if self.news else ())
+		return out if self.sectors.enabled else tuple(f for f in out if f not in ("earnings", "sectors"))
 
 	@property
 	def connected(self) -> bool:
@@ -528,19 +542,29 @@ class IBMarket:
 	async def stop(self) -> None:
 		for task in self._tasks:
 			task.cancel()
+		await self._pump.stop()
 		if self.cache is not None:
 			self.cache.close()
 
 	async def _warm_loop(self, delay: float = WARM_DELAY) -> None:
-		"""The earnings reports' companies read from SEC EDGAR in the background (sectors.py): every company in the
-		SEC's ticker list (IB has no list of assets; the ticker list comes first), as with Alpaca's assets."""
+		"""The companies' sectors and earnings reports read from SEC EDGAR in the background (sectors.py), as with
+		Alpaca: the assets' (``get_assets`` wants them), else, where the symbol directory cannot be read, every company
+		in the SEC's ticker list (it comes first)."""
 		await asyncio.sleep(delay)
 		while True:
 			try:
-				self.sectors.want(sorted(self.sectors.tickers) or sorted(self._seen))
+				await self.get_assets()
+				wait = WARM_TICK
+			except asyncio.CancelledError:
+				raise
 			except Exception as exc:
-				log.warning("sectors: %s", exc)
-			await asyncio.sleep(WARM_TICK if self.sectors.tickers else 60.0)
+				log.warning("assets: %s", exc)
+				try:
+					self.sectors.want(sorted(self.sectors.tickers) or sorted(self._seen))
+				except Exception as exc:
+					log.warning("sectors: %s", exc)
+				wait = WARM_TICK if self.sectors.tickers else 60.0
+			await asyncio.sleep(wait)
 
 	# -- live -------------------------------------------------------------------------------
 
@@ -607,12 +631,23 @@ class IBMarket:
 		else:
 			start = cmd.start or end - (max(step * cmd.limit * 3, timedelta(days=5)) if step < timedelta(days=1)
 				else step * cmd.limit * 1.6 + timedelta(days=7))
+		try:
+			rows = await self._rows(symbol, cmd.timeframe, start, end, cmd.limit)
+		except Exception as exc:
+			return Bars(request_id=cmd.request_id, symbol=symbol, timeframe=cmd.timeframe, bars=[], text=str(exc))
+		return Bars(request_id=cmd.request_id, symbol=symbol, timeframe=cmd.timeframe, bars=rows[-cmd.limit:],
+			name=await self._name(symbol))
+
+	async def _rows(self, symbol: str, timeframe: str, start: datetime, end: datetime, limit: int) -> list[BarData]:
+		"""IB's bars with start <= ts <= end, the newest ``limit``, oldest first, through the bar cache; raises IB's
+		error."""
+		step = timedelta(seconds=STEP[timeframe])
 		failed: list[Exception] = []
 		rth = regular_only(step)
 
 		async def ask(lo: datetime, hi: datetime, n: int) -> list[BarData]:
 			try:
-				out = await self.ibkr.data.get_stock_bars(BarsParams(symbols=[symbol], timeframe=TIMEFRAMES[cmd.timeframe],
+				out = await self.ibkr.data.get_stock_bars(BarsParams(symbols=[symbol], timeframe=TIMEFRAMES[timeframe],
 					start=lo, end=hi, limit=n, feed=None, rth=rth))
 			except Exception as exc:
 				failed.append(exc)
@@ -635,26 +670,22 @@ class IBMarket:
 				rows += more
 			return rows
 
-		try:
-			cache = self.cache if self.cache is not None and self.cache.enabled else None
-			if cache is None:
-				rows = await fetch(start, end, cmd.limit)
-			else:
-				try:
-					# (bars of the regular session under a timeframe of their own: those of all hours kept before
-					# 2026-12-02 are not read again, and go when the file is pruned)
-					rows = await cache.get(CACHE_SOURCE, symbol, cmd.timeframe + (CACHE_RTH if rth else ""), step, start,
-						end, cmd.limit, fetch, aligned=step <= CACHE_ALIGNED)
-				except Exception as exc:
-					if failed:                           # IB's own error: not asked a second time
-						raise
-					log.warning("bar cache: %s; asking IB", exc)     # the cache must never cost a chart its bars
-					rows = await fetch(start, end, cmd.limit)
-		except Exception as exc:
-			return Bars(request_id=cmd.request_id, symbol=symbol, timeframe=cmd.timeframe, bars=[], text=str(exc))
+		cache = self.cache if self.cache is not None and self.cache.enabled else None
+		if cache is None:
+			rows = await fetch(start, end, limit)
+		else:
+			try:
+				# (bars of the regular session under a timeframe of their own: those of all hours kept before
+				# 2026-12-02 are not read again, and go when the file is pruned)
+				rows = await cache.get(CACHE_SOURCE, symbol, timeframe + (CACHE_RTH if rth else ""), step, start,
+					end, limit, fetch, aligned=step <= CACHE_ALIGNED)
+			except Exception as exc:
+				if failed:                           # IB's own error: not asked a second time
+					raise
+				log.warning("bar cache: %s; asking IB", exc)     # the cache must never cost a chart its bars
+				rows = await fetch(start, end, limit)
 		rows.reverse()
-		return Bars(request_id=cmd.request_id, symbol=symbol, timeframe=cmd.timeframe, bars=rows[-cmd.limit:],
-			name=await self._name(symbol))
+		return rows
 
 	async def _name(self, symbol: str) -> str:
 		"""The contract's long name (ibkrio keeps resolved contracts: no second request); "" when IB has none."""
@@ -665,6 +696,94 @@ class IBMarket:
 				log.info("asset %s: %s", symbol, exc)
 				return ""
 		return self._names[symbol]
+
+	# -- a screener's data (ib_screener.py) ---------------------------------------------------
+
+	async def get_assets(self) -> list[AssetData]:
+		"""Every listed US security of Nasdaq Trader's directory, by symbol, with its name, exchange and kind, and its
+		sector and industry as far as SEC EDGAR has told them (``sectors.py``); kept ASSETS_KEEP. Raises when the
+		directory could not be read and none is kept."""
+		now = self.clock()
+		if self._assets is None or now - self._assets[0] >= ASSETS_KEEP:
+			listed = await self.directory(kinds.http_text, log)
+			if listed:
+				assets = [AssetData(symbol=s, name=name, exchange=exchange, kind=kind)
+					for s, (name, exchange, kind) in sorted(listed.items()) if ASSET_SYMBOL.match(s)]
+				for a in assets:
+					self._names.setdefault(a.symbol, a.name)
+				self._assets = (now, assets)
+				log.info("assets: %d symbols from Nasdaq Trader's directory", len(assets))
+			elif self._assets is None:
+				raise RuntimeError("Nasdaq Trader's symbol directory could not be read")
+		assets = self._assets[1]
+		self.sectors.want([a.symbol for a in assets if a.kind != "etf"])
+		return self._with_sectors(assets)
+
+	def _with_sectors(self, assets: list[AssetData]) -> list[AssetData]:
+		"""The list with each asset's sector and industry as ``sectors`` knows them now (made again when it learnt
+		more), as ``market.MarketRelay``'s."""
+		version = self.sectors.version
+		if self._sectored is None or self._sectored[0] != version or self._sectored[1] is not assets:
+			out = []
+			for a in assets:
+				sector, industry = self.sectors.of(a.symbol)
+				out.append(AssetData(a.symbol, a.name, a.exchange, a.short, a.kind, sector, industry) if sector else a)
+			self._sectored = (version, assets, out)
+		return self._sectored[2]
+
+	async def get_snapshots(self, symbols: list[str]) -> tuple[list[SnapshotData], str]:
+		"""The symbols' numbers of the day (none: every asset's), from a market data line each (``SnapshotPump``),
+		with the previous day's volume and outside the session the last regular close from the daily bars
+		(``day_numbers``); "delayed" when IB sent delayed numbers (no subscription), else "realtime"."""
+		from .market import snapshot_data
+		big = not symbols or len(symbols) > BIG
+		if not symbols:
+			symbols = [a.symbol for a in await self.get_assets()]
+		symbols = list(dict.fromkeys(s.upper() for s in symbols))
+		if not big:
+			self._seen.update(symbols)               # (their earnings reports wanted, as a chart's symbols')
+		snaps, days = await asyncio.gather(self._pump.get(symbols, big), self._day_numbers(symbols))
+		if not snaps and self._pump.error is not None:
+			raise self._pump.error
+		out: list[SnapshotData] = []
+		for symbol in symbols:
+			snap = snaps.get(symbol)
+			data = snapshot_data(symbol, snap) if snap is not None else None
+			if data is None:
+				continue
+			day = days.get(symbol) or DayNumbers()
+			data.prev_volume, data.close, data.close_time = day.prev_volume, day.close, day.close_time
+			out.append(data)
+		return out, "delayed" if any(s.delayed for s in snaps.values()) else "realtime"
+
+	async def _day_numbers(self, symbols: list[str]) -> dict[str, DayNumbers]:
+		"""Each symbol's numbers from its daily bars (``day_numbers``), asked once per part of the day; a symbol
+		whose bars fail has none (its snapshot stays)."""
+		now = self.clock()
+		key = part_of_day(now)
+		out: dict[str, DayNumbers] = {}
+
+		async def one(symbol: str) -> None:
+			async with self._days_gate:
+				try:
+					rows = await self._rows(symbol, "1D", now - timedelta(days=DAY_BARS * 2 + 7), now, DAY_BARS)
+				except Exception as exc:
+					log.info("daily bars %s: %s", symbol, exc)
+					return
+			found = day_numbers(rows, now)
+			self._days[symbol] = (key, found)
+			out[symbol] = found
+
+		missing = []
+		for symbol in symbols:
+			kept = self._days.get(symbol)
+			if kept is not None and kept[0] == key:
+				out[symbol] = kept[1]
+			else:
+				missing.append(symbol)
+		if missing:
+			await asyncio.gather(*(one(s) for s in missing))
+		return out
 
 	# -- news, symbol search ----------------------------------------------------------------
 

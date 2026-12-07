@@ -17,6 +17,13 @@ What each version brings, for users. The build writes the section of the version
   refuses a live IB login. This moved here from Brackfast Orders (with `ibkrio`, now MIT in the gateway): the
   gateway is the only IB client, so every app sees and changes the same orders. Older clients are not affected
   (`welcome.broker` is `ibkr`).
+- **Screens on Interactive Brokers**: with IB the gateway now gives a screener its universe and numbers, as with
+  Alpaca: the list of assets (Nasdaq Trader's directory of listed US securities, with each one's kind and the SEC's
+  sectors) and snapshots of a watchlist or of the whole market. IB has no snapshot of many symbols at once, so each
+  symbol is asked on a market data line of its own, about 20 a second: a watchlist of 50 takes some 3 seconds, the
+  whole market's 5,300 stocks some 5 minutes (all 13,000 listed symbols some 11). The previous day's volume comes
+  from the daily bars (kept in `ib.sqlite`), so the first whole-market run of a day takes longer. Several screens run
+  on the whole market within 5 minutes share one round of numbers.
 - **Started by the apps**: Brackfast Orders (and later Charts and the Simulator) bring the gateway along and start
   it when none runs on its port. Started so, its window opens minimized (unless it asks for the keys), and it ends
   by itself once that app has closed and no client is connected any more. A gateway started by hand is never

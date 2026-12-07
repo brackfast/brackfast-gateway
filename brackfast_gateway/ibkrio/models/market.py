@@ -60,6 +60,7 @@ class Snapshot(Model, kw_only=True):
 	minute_bar: BarData | None = None
 	daily_bar: BarData | None = None
 	prev_daily_bar: BarData | None = None
+	delayed: bool = False                   # (ibkrio) the numbers are IB's delayed ones
 
 
 # -- request params ------------------------------------------------------------
