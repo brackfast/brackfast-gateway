@@ -2,6 +2,7 @@
 backwards, repeats left out, the broad tape for the whole market) and history requests (none before 1980, daily
 pages going on from the oldest bar that came). No IB Gateway."""
 from datetime import datetime, timezone
+from decimal import Decimal
 from types import SimpleNamespace
 
 from brackfast_gateway.ibkrio.decoder import Decoder
@@ -160,3 +161,39 @@ async def test_daily_pages_go_on_from_the_oldest_bar_that_came():
 	got = [b.timestamp.date() for b in out]
 	assert len(asked) >= 2 and len(got) == len(set(got))
 	assert got == [d.date() for d in days if start <= d <= end]
+
+
+async def test_a_day_line_collects_the_numbers_streams_on_and_cancels_once():
+	"""ibkrio's DayLine (2026-12-07, the gateway's snapshots on IB): ready once the last, close and volume came and
+	the rest (or the grace after them); its values stream on; closed with one cancel, none after IB ended it."""
+	from types import SimpleNamespace
+	from brackfast_gateway.ibkrio.market_data import DayLine
+	from brackfast_gateway.ibkrio.models.ib import Contract, TickPrice, TickSize
+	from brackfast_gateway.ibkrio.protocol import Out
+
+	sent, subs = [], {}
+	client = SimpleNamespace(next_req_id=lambda: 7, is_ready=True, send=lambda *f: sent.append(f[0]),
+		subscribe=lambda rid, cb, err: subs.__setitem__(rid, (cb, err)), unsubscribe=lambda rid: subs.pop(rid, None))
+	line = DayLine(client, "AAPL", grace=0.05)
+	line.open(Contract.stock("AAPL"))
+	on_msg, on_err = subs[7]
+	on_msg(TickPrice(7, 4, 101.0, None, 0))          # last
+	on_msg(TickPrice(7, 9, 100.0, None, 0))          # previous close
+	assert not line.ready
+	on_msg(TickSize(7, 8, Decimal(5000)))            # volume: open / high / low and the quote still missing
+	assert not line.ready and await line.wait(1.0)   # ... the grace
+	snap = line.snapshot()
+	assert (snap.latest_trade.price, snap.prev_daily_bar.close, snap.daily_bar.volume, snap.daily_bar.open) == \
+		(101.0, 100.0, 5000.0, 0.0) and not snap.delayed
+	on_msg(TickPrice(7, 68, 102.0, None, 0))         # a delayed last, later: the line streams on
+	assert line.snapshot().latest_trade.price == 102.0 and line.snapshot().delayed
+	line.close()
+	line.close()
+	assert sent == [Out.REQ_MKT_DATA, Out.CANCEL_MKT_DATA] and 7 not in subs
+
+	ended = DayLine(client, "ZZZZ")
+	ended.open(Contract.stock("ZZZZ"))
+	subs[7][1](SimpleNamespace(code=200, message="No security definition"))
+	assert ended.ready and ended.snapshot() is None
+	ended.close()
+	assert sent.count(Out.CANCEL_MKT_DATA) == 1      # IB ended it: no cancel

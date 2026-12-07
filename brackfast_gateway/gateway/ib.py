@@ -14,7 +14,7 @@ Three parts, as the gateway's two halves:
   bars (IB's 5-second real-time bars folded by ibkrio), news of the account's IB providers, the symbol search
   (reqMatchingSymbols, about one a second: the newest query wins), and the earnings reports from SEC EDGAR (sectors.py,
   as with Alpaca: they do not depend on the broker). A screener's data (assets with their sectors, snapshots of a
-  watchlist or of the whole market): ``ib_screener.py``.
+  watchlist; not of the whole market): ``ib_screener.py``.
 
 Market data type "delayed": live where the account has a subscription, else 15 minutes delayed.
 """
@@ -40,7 +40,7 @@ from ..ibkrio.models import (
 )
 from ..ibkrio.models.stream import Error as IBStreamError
 from . import kinds, redact
-from .ib_screener import BIG, DAY_BARS, DAYS_AT_ONCE, DayNumbers, SnapshotPump, day_numbers, part_of_day
+from .ib_screener import DAY_BARS, DAYS_AT_ONCE, SNAPSHOTS_MAX, DayNumbers, LinePool, day_numbers, part_of_day
 
 log = logging.getLogger("brackfast_gateway.ib")
 
@@ -474,7 +474,7 @@ class IBMarket:
 		self.clock = clock
 		self._assets: tuple[datetime, list[AssetData]] | None = None      # (when read, the list)
 		self._sectored: tuple[int, list[AssetData], list[AssetData]] | None = None   # (sectors' version, list, with them)
-		self._pump = SnapshotPump(lambda symbol: self.ibkr.data.get_stock_snapshot(symbol))
+		self._lines = LinePool(lambda symbol: self.ibkr.data.open_day_line(symbol))
 		self._days: dict[str, tuple[tuple, DayNumbers]] = {}    # symbol -> (part_of_day, its numbers from daily bars)
 		self._days_gate = asyncio.Semaphore(DAYS_AT_ONCE)
 		self.cache = cache                        # a BarCache with cache_clock (None: every request goes to IB)
@@ -501,7 +501,7 @@ class IBMarket:
 
 	@property
 	def features(self) -> tuple[str, ...]:
-		out = ("assets", "snapshots", "market_snapshot", "symbol_search", "sectors", "earnings") + (
+		out = ("assets", "snapshots", "symbol_search", "sectors", "earnings") + (
 			("news",) if self.news else ())
 		return out if self.sectors.enabled else tuple(f for f in out if f not in ("earnings", "sectors"))
 
@@ -521,10 +521,15 @@ class IBMarket:
 		stocks.on(IBQuote, self._on_quote)
 		stocks.on(IBBar, self._on_bar)
 		stocks.on(FormingBar, self._on_bar)
+		self.ibkr.client.add_listener(self._on_client)
 		stocks.on(IBStreamError, lambda e: log.warning("%s market data: %s (%s)", e.symbol or "", e.msg, e.code))
 
 	async def check(self) -> None:
 		pass
+
+	def _on_client(self, msg: Any) -> None:
+		if type(msg) is StreamDisconnected:
+			self._lines.drop_all()                # the snapshots' held lines are gone with the connection
 
 	async def start(self) -> None:
 		self._listen()
@@ -542,7 +547,7 @@ class IBMarket:
 	async def stop(self) -> None:
 		for task in self._tasks:
 			task.cancel()
-		await self._pump.stop()
+		await self._lines.stop()
 		if self.cache is not None:
 			self.cache.close()
 
@@ -732,19 +737,19 @@ class IBMarket:
 		return self._sectored[2]
 
 	async def get_snapshots(self, symbols: list[str]) -> tuple[list[SnapshotData], str]:
-		"""The symbols' numbers of the day (none: every asset's), from a market data line each (``SnapshotPump``),
-		with the previous day's volume and outside the session the last regular close from the daily bars
-		(``day_numbers``); "delayed" when IB sent delayed numbers (no subscription), else "realtime"."""
+		"""A watchlist's numbers of the day (SNAPSHOTS_MAX symbols at most: no whole market on IB, ib_screener.py),
+		from market data lines (``LinePool``: held while asked for), with the previous day's volume and outside the
+		session the last regular close from the daily bars (``day_numbers``); "delayed" when IB sent delayed numbers
+		(no subscription), else "realtime"."""
 		from .market import snapshot_data
-		big = not symbols or len(symbols) > BIG
-		if not symbols:
-			symbols = [a.symbol for a in await self.get_assets()]
 		symbols = list(dict.fromkeys(s.upper() for s in symbols))
-		if not big:
-			self._seen.update(symbols)               # (their earnings reports wanted, as a chart's symbols')
-		snaps, days = await asyncio.gather(self._pump.get(symbols, big), self._day_numbers(symbols))
-		if not snaps and self._pump.error is not None:
-			raise self._pump.error
+		if len(symbols) > SNAPSHOTS_MAX:
+			raise ValueError(f"IB: at most {SNAPSHOTS_MAX} symbols at once ({len(symbols)} asked); IB Gateway stops "
+				"answering after too many requests")
+		self._seen.update(symbols)                   # (their earnings reports wanted, as a chart's symbols')
+		snaps, days = await asyncio.gather(self._lines.get(symbols), self._day_numbers(symbols))
+		if not snaps and self._lines.error is not None:
+			raise self._lines.error
 		out: list[SnapshotData] = []
 		for symbol in symbols:
 			snap = snaps.get(symbol)

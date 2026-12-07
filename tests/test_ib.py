@@ -343,7 +343,7 @@ async def test_quotes_throttled_and_bars_counted_per_subscriber():
 	market.remove(["SPY"], quotes=True, bars=False)
 	assert ibkr.stocks.subscribed == set() and market.symbols == 0
 	# no news providers, sectors off: no earnings, no sectors
-	assert market.features == ("assets", "snapshots", "market_snapshot", "symbol_search")
+	assert market.features == ("assets", "snapshots", "symbol_search")
 	await market.stop()
 
 

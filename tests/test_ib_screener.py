@@ -1,6 +1,6 @@
 """A screener's data on IB (ib_screener.py, IBMarket's assets and snapshots; 2026-12-07): the daily bars' numbers, the
-snapshot pump (lines at a time, small requests first, kept numbers for the whole market, IB's 101), and the gateway
-answering GetAssets / GetSnapshots over its websocket with a fake IB behind it. No IB Gateway."""
+pool of market data lines (held while asked for, lines at a time, IB's 101), and the gateway answering GetAssets /
+GetSnapshots over its websocket with a fake IB behind it. No IB Gateway."""
 import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -11,7 +11,7 @@ import pytest
 
 from brackfast_gateway.gateway import ib
 from brackfast_gateway.gateway.core import GatewayCore
-from brackfast_gateway.gateway.ib_screener import DayNumbers, SnapshotPump, day_numbers, part_of_day
+from brackfast_gateway.gateway.ib_screener import DayNumbers, LinePool, day_numbers, part_of_day
 from brackfast_gateway.ibkrio.errors import IBKRError
 from brackfast_gateway.ibkrio.models.market import BarData as IBBarData, Snapshot, TradeData
 from brackfast_gateway.protocol import (
@@ -51,56 +51,101 @@ def test_day_numbers_before_the_open_in_the_session_and_after():
 	assert day_numbers([], ny(7, 11)) == DayNumbers()
 
 
-async def test_the_pump_holds_lines_fetches_once_and_serves_small_requests_first():
-	order, running, most = [], [0], [0]
+class Line:
+	"""An ibkrio DayLine for the pool: ready at once (or after ``release``), an error, its own snapshot."""
+
+	def __init__(self, symbol, error=None, release=None):
+		self.symbol, self.error, self.release = symbol, error, release
+		self.closed = False
+		self.ready = release is None
+		self.asked = 0
+
+	async def wait(self, timeout):
+		if self.release is not None:
+			await self.release.wait()
+			self.ready = True
+		return True
+
+	def close(self):
+		self.closed = True
+
+	def snapshot(self):
+		self.asked += 1
+		if self.error is not None and self.error.code != 101:
+			raise IBKRError(self.error.code, self.error.message)
+		return None if self.symbol == "NONE" else f"{self.symbol.lower()}{self.asked}"
+
+
+async def test_the_pool_holds_lines_so_asking_again_costs_no_request():
+	opened, lines = [], {}
+	clock = [0.0]
+
+	async def open_line(symbol):
+		opened.append(symbol)
+		lines[symbol] = line = Line(symbol)
+		return line
+
+	pool = LinePool(open_line, hold=3, rate=1000.0, idle=60.0, clock=lambda: clock[0])
+	assert await pool.get(["A", "B", "NONE", "A"]) == {"A": "a1", "B": "b1"}          # NONE: IB does not know it
+	assert opened == ["A", "B", "NONE"] and pool.held == ["A", "B", "NONE"] and pool.opened == 3
+	assert await pool.get(["A", "B"]) == {"A": "a2", "B": "b2"} and len(opened) == 3   # held: the stream's numbers
+	# a fourth symbol: the line asked for longest ago (NONE) is closed for it
+	await pool.get(["C"])
+	assert pool.held == ["A", "B", "C"] and lines["NONE"].closed and len(opened) == 4
+	# a request of more symbols than lines are held: none of its own closed, the rest closed after their numbers
+	assert len(await pool.get(["A", "B", "C", "D", "E"])) == 5
+	assert pool.held == ["A", "B", "C"] and lines["D"].closed and lines["E"].closed and len(opened) == 6
+	# lines not asked for in ``idle`` are closed; a lost connection forgets them all
+	clock[0] = 61.0
+	await pool.get(["B"])
+	assert pool.held == ["B"] and lines["A"].closed and lines["C"].closed
+	pool.drop_all()
+	assert pool.held == [] and lines["B"].closed
+	await pool.stop()
+
+
+async def test_the_pool_opens_a_symbol_once_and_at_once_lines_at_a_time():
 	release = asyncio.Event()
+	opened = []
 
-	async def fetch(symbol):
-		order.append(symbol)
-		running[0] += 1
-		most[0] = max(most[0], running[0])
-		await release.wait()
-		running[0] -= 1
-		return None if symbol == "NONE" else symbol.lower()
+	async def open_line(symbol):
+		opened.append(symbol)
+		return Line(symbol, release=release)
 
-	pump = SnapshotPump(fetch, at_once=2, rate=1000.0)
-	market = asyncio.ensure_future(pump.get([f"M{i}" for i in range(6)], big=True))
+	pool = LinePool(open_line, hold=10, at_once=2, rate=1000.0)
+	first = asyncio.ensure_future(pool.get(["A", "B", "C"]))
+	second = asyncio.ensure_future(pool.get(["A"]))
 	await asyncio.sleep(0.01)
-	small = asyncio.ensure_future(pump.get(["W1", "M5", "NONE", "W1"]))     # M5 queued by the big one: moved up
-	await asyncio.sleep(0.01)
+	assert opened == ["A", "B"]                                             # two being opened; A asked twice, opened once
 	release.set()
-	assert await small == {"W1": "w1", "M5": "m5"}                            # NONE: IB does not know it
-	found = await market
-	assert sorted(found) == [f"M{i}" for i in range(6)]
-	# (the order lines were opened in: pacing may let the next one start before the one taken just before it)
-	assert order[:4] == ["M0", "M1", "W1", "M5"] and "NONE" in order[4:6]
-	assert len(order) == len(set(order)) == 8 and most[0] == 2
-	# a big request again within MARKET_KEEP: the kept numbers, nothing asked; a small one asks again
-	assert len(await pump.get([f"M{i}" for i in range(6)], big=True)) == 6 and len(order) == 8
-	await pump.get(["M0"])
-	assert order[-1] == "M0" and len(order) == 9
-	await pump.stop()
+	assert sorted(await first) == ["A", "B", "C"] and await second == {"A": "a1"}
+	assert opened == ["A", "B", "C"]
+	await pool.stop()
 
 
-async def test_the_pump_waits_when_no_line_is_free_and_reports_errors(monkeypatch):
+async def test_the_pool_waits_when_no_line_is_free_and_reports_errors(monkeypatch):
 	from brackfast_gateway.gateway import ib_screener
+	from types import SimpleNamespace as E
 	monkeypatch.setattr(ib_screener, "LINES_FULL_WAIT", 0.01)
 	tries = []
 
-	async def fetch(symbol):
+	async def open_line(symbol):
 		tries.append(symbol)
 		if symbol == "FULL" and tries.count("FULL") < 3:
-			raise IBKRError(101, "Max number of tickers has been reached")
+			return Line(symbol, error=E(code=101, message="Max number of tickers has been reached"))
 		if symbol == "BAD":
 			raise ConnectionError("not connected to the gateway")
-		return symbol
+		if symbol == "ODD":
+			return Line(symbol, error=E(code=354, message="Requested market data is not subscribed"))
+		return Line(symbol)
 
-	pump = SnapshotPump(fetch, rate=1000.0)
-	assert await pump.get(["FULL"]) == {"FULL": "FULL"} and tries.count("FULL") == 3
-	assert await pump.get(["BAD"], big=True) == {} and isinstance(pump.error, ConnectionError)
-	await pump.get(["BAD"], big=True)
-	assert tries.count("BAD") == 2                                            # a failed one is not kept
-	await pump.stop()
+	pool = LinePool(open_line, rate=1000.0)
+	assert await pool.get(["FULL"]) == {"FULL": "full1"} and tries.count("FULL") == 3
+	assert await pool.get(["BAD"]) == {} and isinstance(pool.error, ConnectionError)
+	assert await pool.get(["ODD"]) == {} and pool.error.code == 354 and "ODD" not in pool.held
+	await pool.get(["BAD"])
+	assert tries.count("BAD") == 2                                          # a failed one is not held
+	await pool.stop()
 
 
 def snap(last: float, prev_close: float, volume: float, delayed: bool = False) -> Snapshot:
@@ -130,16 +175,19 @@ async def test_assets_from_the_directory_and_snapshots_with_the_daily_bars():
 	assets = await market.get_assets()
 	assert [(a.symbol, a.exchange, a.kind) for a in assets] == [("AAPL", "NASDAQ", "stock"), ("GONE", "NYSE", "stock"),
 		("SPY", "ARCA", "etf")]                                               # ABR$D: IB cannot write it
-	found, delay = await market.get_snapshots([])                             # the whole market
+	found, delay = await market.get_snapshots(["AAPL", "spy", "GONE"])
 	assert delay == "realtime" and [d.symbol for d in found] == ["AAPL", "SPY"]   # GONE: IB does not know it
 	aapl = found[0]
 	assert (aapl.last, aapl.prev_close, aapl.volume, aapl.prev_volume, aapl.close) == (12.5, 11.0, 5000.0, 400.0, 11.0)
 	assert aapl.close_time == ny(4, 16) and aapl.premarket_volume == 0.0
-	asked = list(ibkr.data.snapshot_calls)
-	(again,), _ = await market.get_snapshots(["aapl"])                        # a watchlist: asked again, bars kept
-	assert again.prev_volume == 400.0 and ibkr.data.snapshot_calls == [*asked, "AAPL"]
+	ibkr.data.snapshots["AAPL"] = snap(13.0, 11.0, 6000.0)
+	(again,), _ = await market.get_snapshots(["aapl"])                        # its line held: the new numbers
+	assert (again.last, again.prev_volume) == (13.0, 400.0)
+	assert ibkr.data.snapshot_calls == ["AAPL", "SPY", "GONE"]                # nothing opened again
 	ibkr.data.snapshots["SPY"] = snap(1.0, 1.0, 1.0, delayed=True)
 	assert (await market.get_snapshots(["SPY"]))[1] == "delayed"
+	with pytest.raises(ValueError, match="at most 500"):
+		await market.get_snapshots([f"S{i}" for i in range(501)])
 	await market.stop()
 
 
@@ -155,13 +203,16 @@ async def test_the_gateway_answers_assets_and_snapshots_on_ib():
 		conn = Conn(ws)
 		await conn.send(Hello(protocol=PROTOCOL_VERSION, client="test"))
 		welcome = await conn.wait(lambda m: isinstance(m, Welcome))
-		assert {"assets", "snapshots", "market_snapshot"} <= set(welcome.features)
+		assert {"assets", "snapshots"} <= set(welcome.features) and "market_snapshot" not in welcome.features
 		await conn.send(GetAssets(request_id=1))
 		assets = await conn.wait(lambda m: isinstance(m, Assets))
 		assert [a.symbol for a in assets.assets] == ["AAPL", "GONE", "SPY"] and not assets.text
-		await conn.send(GetSnapshots(request_id=2, symbols=[]))
+		await conn.send(GetSnapshots(request_id=2, symbols=["SPY", "AAPL"]))
 		snaps = await conn.wait(lambda m: isinstance(m, Snapshots) and m.request_id == 2)
-		assert [s.symbol for s in snaps.snapshots] == ["AAPL", "SPY"] and snaps.delay == "realtime"
+		assert [s.symbol for s in snaps.snapshots] == ["SPY", "AAPL"] and snaps.delay == "realtime"
+		await conn.send(GetSnapshots(request_id=3, symbols=[]))                  # the whole market: not on IB
+		snaps = await conn.wait(lambda m: isinstance(m, Snapshots) and m.request_id == 3)
+		assert snaps.snapshots == [] and "no the whole market" in snaps.text
 	finally:
 		await session.close()
 		await core.stop()

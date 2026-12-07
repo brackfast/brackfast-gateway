@@ -155,10 +155,10 @@ class FakeData:
 		self.snapshots: dict = {}                # symbol -> ibkrio Snapshot (missing: IB does not know it)
 		self.snapshot_calls: list[str] = []
 
-	async def get_stock_snapshot(self, symbol, **_kw):
+	async def open_day_line(self, symbol, **_kw):
 		self.snapshot_calls.append(symbol)
 		await asyncio.sleep(0)
-		return self.snapshots.get(symbol)
+		return FakeLine(self, symbol)
 
 	async def get_news_providers(self, timeout: float = 5.0):
 		return ["BRFG"] if self.news else []
@@ -169,6 +169,23 @@ class FakeData:
 	async def get_stock_bars(self, params, **_kw):
 		rows = [b for b in self.bars.get(params.symbols[0], ()) if params.start <= b.timestamp <= params.end]
 		return {params.symbols[0]: rows[-params.limit:]}
+
+
+class FakeLine:
+	"""An ibkrio DayLine: its snapshot is the test's (FakeData.snapshots) at each call, as IB streams on."""
+
+	def __init__(self, data: FakeData, symbol: str, error=None) -> None:
+		self.data, self.symbol, self.error = data, symbol, error
+		self.ready, self.closed = True, False
+
+	async def wait(self, timeout: float) -> bool:
+		return True
+
+	def close(self) -> None:
+		self.closed = True
+
+	def snapshot(self):
+		return self.data.snapshots.get(self.symbol)
 
 
 class FakeIBKR:

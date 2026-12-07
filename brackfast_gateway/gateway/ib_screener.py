@@ -1,21 +1,23 @@
-"""A screener's data on Interactive Brokers (``IBMarket``'s features "assets", "sectors", "snapshots" and
-"market_snapshot"; 2026-12-07). IB has no list of assets and no snapshot of many symbols at once, so:
+"""A screener's data on Interactive Brokers (``IBMarket``'s features "assets", "sectors" and "snapshots";
+2026-12-07). IB has no list of assets and no snapshot of many symbols at once, so:
 
 - **The assets**: Nasdaq Trader's symbol directory (``kinds.listing``: every listed US security, its name, exchange
   and kind, renewed each night), with each company's sector from SEC EDGAR (``sectors.py``), as with Alpaca. No IB
   request. Symbols IB and the protocol cannot write (Nasdaq's "ABR$D" for a preferred share) are left out.
-- **A snapshot**: a market data line per symbol, held until its numbers came (``ibkrio``'s ``get_stock_snapshot``,
-  about 0.5 - 1 s) and cancelled. ``SnapshotPump`` runs them: AT_ONCE lines at a time, RATE started a second at most
-  (each costs two of the 50 messages a second IB allows, and the gateway's orders must not wait behind them), small
-  requests (a watchlist, a screen's live refresh) before big ones (the whole market), a symbol asked by two
-  requests fetched once. A big request takes a symbol's numbers up to MARKET_KEEP old, so several screens run on
-  the whole market one after the other ask IB once. Measured on IB Gateway paper (2026-12-07): about 20 symbols a
-  second, so 50 symbols take some 3 s, the directory's 5,300 stocks some 5 minutes, all 13,000 symbols some 11.
+- **Snapshots of a watchlist** (SNAPSHOTS_MAX symbols a request at most; no "market_snapshot"): a market data line per
+  symbol (``ibkrio.DayLine``). ``LinePool`` keeps up to HOLD of them open while they are asked for (a watchlist, a
+  screen's live refresh, the charts' panel every 10 s): IB streams their numbers on, so asking again costs no request.
+  A symbol beyond that gets a line held until its numbers came (0.5 - 1 s) and closed. AT_ONCE lines are being opened
+  at a time, RATE a second at most; a line not asked for in IDLE is closed.
 - **The previous day's volume and the regular close** (``SnapshotData.prev_volume``, ``close``): IB's market data
   has neither, so they come from each symbol's daily bars of the regular session through the bar cache
-  (``day_numbers``), asked once per symbol and part of the day (pre-market, session, after hours). IB answers about 7
-  such requests a second, so the first whole-market run of a day takes longer (the 5,300 stocks: some 12 minutes,
-  alongside the snapshots); the bars before today are kept in the cache.
+  (``day_numbers``), asked once per symbol and part of the day (pre-market, session, after hours).
+
+Why not the whole market (2026-12-07, IB Gateway paper): a request per symbol is about 20 a second, so the 5,300 stocks
+took some 5 minutes; but twice IB Gateway stopped answering any data request (every client, a new one too, its farms
+"OK") after some 13,400 and 13,700 requests of one connection (the snapshots and the daily bars), until it was
+restarted. So the gateway asks IB as little as it can: held lines, the daily bars once per part of the day, no
+market-wide snapshot. ``LinePool.opened`` counts the lines opened (logged every LOG_EVERY).
 
 IB's own numbers (seen on IB Gateway paper before the open, 2026-12-07): the last trade (pre-market trades too), the
 previous session's close (the close tick), today's volume in shares (pre-market too); no open, high or low before
@@ -24,10 +26,10 @@ the open (0.0: not known). No pre-market volume (0.0).
 from __future__ import annotations
 
 import asyncio
-import itertools
 import logging
 import time
-from datetime import date, datetime, time as dtime, timedelta, timezone
+from collections import OrderedDict
+from datetime import date, datetime, time as dtime, timezone
 from typing import Any, Awaitable, Callable, NamedTuple
 from zoneinfo import ZoneInfo
 
@@ -35,14 +37,18 @@ from ..ibkrio.errors import IBKRError
 
 log = logging.getLogger("brackfast_gateway.ib")
 
-AT_ONCE = 40                          # market data lines held for snapshots at a time (IB's default: 100 lines; the
-                                      # charts' live quotes and bars use the others)
-RATE = 18.0                           # snapshots started a second at most (two messages each; ibkrio paces to 45)
-BIG = 500                             # a request of more symbols (the whole market) takes kept numbers
-MARKET_KEEP = 300.0                   # s: ... this old at most
-LINES_FULL_WAIT = 2.0                 # s after IB's 101 (no market data line free) before the symbol is tried again
+SNAPSHOTS_MAX = 500                   # symbols a snapshot request may ask on IB (more: refused)
+HOLD = 30                             # market data lines kept open for snapshots (IB's default: 100 lines in all; the
+                                      # charts' live quotes use others)
+AT_ONCE = 10                          # lines being opened at a time (beyond HOLD: closed once their numbers came)
+RATE = 12.0                           # lines opened a second at most (each a request; ibkrio paces to 45 messages)
+WAIT = 3.0                            # s a new line is waited for at most
+IDLE = 15 * 60.0                      # s: a held line not asked for this long is closed
 LINES_FULL = 101                      # IB: "Max number of tickers has been reached"
-DAYS_AT_ONCE = 12                     # daily bars requests on their way at a time (ibkrio sends HISTORY_AT_ONCE)
+LINES_FULL_WAIT = 2.0                 # s after it before the symbol is tried again
+LINES_FULL_TRIES = 3
+LOG_EVERY = 500                       # lines opened: logged every this many
+DAYS_AT_ONCE = 6                      # daily bars requests on their way at a time (ibkrio sends HISTORY_AT_ONCE)
 DAY_BARS = 5                          # daily bars asked per symbol (a long weekend, a holiday)
 NEW_YORK = ZoneInfo("America/New_York")
 SESSION_OPEN, SESSION_END = dtime(9, 30), dtime(16, 0)
@@ -90,65 +96,77 @@ def day_numbers(rows: list, now: datetime) -> DayNumbers:
 	return DayNumbers()
 
 
-class SnapshotPump:
-	"""IB's snapshots, one market data line per symbol (``fetch``: symbol -> ibkrio Snapshot | None), AT_ONCE at a
-	time and RATE a second; small requests first; a big request takes kept numbers up to ``keep`` s old."""
+class LinePool:
+	"""IB's snapshots from market data lines (``open_line``: symbol -> an open ibkrio DayLine): up to ``hold`` kept
+	open, the one asked for longest ago closed first (never one of the request at hand); ``at_once`` being opened at a
+	time, ``rate`` a second."""
 
-	def __init__(self, fetch: Callable[[str], Awaitable[Any]], *, at_once: int = AT_ONCE, rate: float = RATE,
-			keep: float = MARKET_KEEP, clock: Callable[[], float] = time.monotonic) -> None:
-		self.fetch = fetch
-		self.at_once, self.rate, self.keep, self.clock = at_once, rate, keep, clock
-		self._queue: asyncio.PriorityQueue | None = None
-		self._seq = itertools.count()
-		self._wanted: dict[str, asyncio.Future] = {}      # symbol -> its numbers (on their way)
-		self._fetching: set[str] = set()
-		self._kept: dict[str, tuple[float, Any]] = {}    # symbol -> (when, its snapshot | None)
-		self._workers: list[asyncio.Task] = []
-		self._next = 0.0                                  # loop time the next line may be opened
-		self.error: Exception | None = None               # the last fetch's error (cleared by a good one)
+	def __init__(self, open_line: Callable[[str], Awaitable[Any]], *, hold: int = HOLD, at_once: int = AT_ONCE,
+			rate: float = RATE, wait: float = WAIT, idle: float = IDLE,
+			clock: Callable[[], float] = time.monotonic) -> None:
+		self.open_line = open_line
+		self.hold, self.rate, self.wait, self.idle, self.clock = hold, rate, wait, idle, clock
+		self.at_once = at_once
+		self._gate: asyncio.Semaphore | None = None
+		self._lines: OrderedDict[str, Any] = OrderedDict()   # symbol -> its held line, the one asked for longest ago first
+		self._used: dict[str, float] = {}                    # symbol -> when its line was last asked for
+		self._opening: dict[str, asyncio.Future] = {}        # symbol -> its snapshot while its line opens
+		self._next = 0.0                                     # loop time the next line may be opened
+		self.opened = 0                                      # lines opened since the start (each an IB request)
+		self.error: Exception | None = None                  # the last open's error (cleared by a good one)
 
-	def _start(self) -> None:
-		if self._queue is None:
-			self._queue = asyncio.PriorityQueue()
-		if not self._workers:
-			loop = asyncio.get_running_loop()
-			self._workers = [loop.create_task(self._work()) for _ in range(self.at_once)]
+	@property
+	def held(self) -> list[str]:
+		return list(self._lines)
+
+	def drop_all(self) -> None:
+		"""Every held line forgotten (the connection to IB was lost: they are gone; closed without a cancel where
+		it is not back yet)."""
+		for line in self._lines.values():
+			line.close()
+		self._lines.clear()
 
 	async def stop(self) -> None:
-		for task in self._workers:
-			task.cancel()
-		if self._workers:
-			await asyncio.gather(*self._workers, return_exceptions=True)
-		self._workers = []
-		for future in self._wanted.values():
-			if not future.done():
-				future.cancel()
-		self._wanted.clear()
+		self.drop_all()
 
-	async def get(self, symbols: list[str], big: bool = False) -> dict[str, Any]:
-		"""The symbols' snapshots (those IB has: the others left out)."""
-		self._start()
-		loop = asyncio.get_running_loop()
+	def _sweep(self) -> None:
 		now = self.clock()
-		out: dict[str, Any] = {}
-		waits: dict[str, asyncio.Future] = {}
-		for symbol in dict.fromkeys(symbols):
-			kept = self._kept.get(symbol)
-			if big and kept is not None and now - kept[0] < self.keep:
-				if kept[1] is not None:
-					out[symbol] = kept[1]
-				continue
-			future = self._wanted.get(symbol)
-			if future is None:
-				future = self._wanted[symbol] = loop.create_future()
-				self._queue.put_nowait((1 if big else 0, next(self._seq), symbol))
-			elif not big:
-				self._queue.put_nowait((0, next(self._seq), symbol))   # (queued by a big one: now first)
-			waits[symbol] = future
-		if waits:
-			done = await asyncio.gather(*(asyncio.shield(f) for f in waits.values()))
-			out.update((s, snap) for s, snap in zip(waits, done) if snap is not None)
-		return out
+		for symbol in [s for s in self._lines if now - self._used.get(s, now) >= self.idle]:
+			self._lines.pop(symbol).close()
+
+	async def get(self, symbols: list[str]) -> dict[str, Any]:
+		"""The symbols' snapshots (those IB has: the others left out)."""
+		if self._gate is None:
+			self._gate = asyncio.Semaphore(self.at_once)
+		self._sweep()
+		wanted = list(dict.fromkeys(symbols))
+		mine = set(wanted)
+		found = await asyncio.gather(*(self._one(s, mine) for s in wanted))
+		return {s: snap for s, snap in zip(wanted, found) if snap is not None}
+
+	async def _one(self, symbol: str, mine: set[str]) -> Any:
+		self._used[symbol] = self.clock()
+		line = self._lines.get(symbol)
+		if line is not None and line.error is None and not line.closed:
+			self._lines.move_to_end(symbol)
+			if not line.ready:
+				await line.wait(self.wait)
+			return _snapshot(line)
+		self._lines.pop(symbol, None)
+		future = self._opening.get(symbol)
+		if future is not None:
+			return await asyncio.shield(future)
+		future = self._opening[symbol] = asyncio.get_running_loop().create_future()
+		try:
+			snap = await self._open(symbol, mine)
+		except asyncio.CancelledError:
+			future.cancel()
+			raise
+		finally:
+			self._opening.pop(symbol, None)
+		if not future.done():
+			future.set_result(snap)
+		return snap
 
 	async def _pace(self) -> None:
 		loop = asyncio.get_running_loop()
@@ -158,35 +176,53 @@ class SnapshotPump:
 		if start > now:
 			await asyncio.sleep(start - now)
 
-	async def _work(self) -> None:
-		while True:
-			_prio, seq, symbol = await self._queue.get()
-			future = self._wanted.get(symbol)
-			if future is None or future.done() or symbol in self._fetching:
-				continue
-			self._fetching.add(symbol)
-			try:
+	def _room(self, mine: set[str]) -> bool:
+		"""Room for one more held line: the one asked for longest ago closed when full (not one of ``mine``)."""
+		while len(self._lines) >= self.hold:
+			old = next((s for s in self._lines if s not in mine), None)
+			if old is None:
+				return False
+			self._lines.pop(old).close()
+		return True
+
+	async def _open(self, symbol: str, mine: set[str]) -> Any:
+		async with self._gate:
+			line = None
+			for _ in range(LINES_FULL_TRIES):
 				await self._pace()
 				try:
-					snap = await self.fetch(symbol)
-					self.error = None
-				except IBKRError as exc:
-					if exc.code == LINES_FULL:           # every line in use (the charts' too): later
-						log.info("snapshots: no market data line free, %s again in %.0f s", symbol, LINES_FULL_WAIT)
-						await asyncio.sleep(LINES_FULL_WAIT)
-						self._queue.put_nowait((_prio, seq, symbol))
-						continue
-					log.info("snapshot %s: %s", symbol, exc)
-					self.error, snap = exc, None
+					line = await self.open_line(symbol)
 				except asyncio.CancelledError:
 					raise
 				except Exception as exc:
 					log.info("snapshot %s: %s", symbol, exc)
-					self.error, snap = exc, None
-				if self.error is None:                   # (a failed one is asked again by the next request)
-					self._kept[symbol] = (self.clock(), snap)
-				self._wanted.pop(symbol, None)
-				if not future.done():
-					future.set_result(snap)
-			finally:
-				self._fetching.discard(symbol)
+					self.error = exc
+					return None
+				self.opened += 1
+				if self.opened % LOG_EVERY == 0:
+					log.info("snapshots: %d market data lines opened at IB since the start", self.opened)
+				await line.wait(self.wait)
+				if line.error is not None and line.error.code == LINES_FULL:     # every line in use: later
+					log.info("snapshots: no market data line free, %s again in %.0f s", symbol, LINES_FULL_WAIT)
+					await asyncio.sleep(LINES_FULL_WAIT)
+					continue
+				break
+			snap = _snapshot(line, self)
+			if line.error is None and self._room(mine):
+				self._lines[symbol] = line
+			else:
+				line.close()
+			return snap
+
+
+def _snapshot(line: Any, pool: LinePool | None = None) -> Any:
+	try:
+		snap = line.snapshot()
+	except IBKRError as exc:
+		log.info("snapshot %s: %s", line.symbol, exc)
+		if pool is not None:
+			pool.error = exc
+		return None
+	if pool is not None:
+		pool.error = None
+	return snap

@@ -338,90 +338,27 @@ class MarketDataClient:
 		snaps = await asyncio.gather(*(self._snapshot(s, wait, want_quote=False) for s in _symbols(symbols)))
 		return {s: t for s, (_, t) in zip(_symbols(symbols), snaps) if t is not None}
 
+	async def open_day_line(self, symbol: str, *, grace: float = SNAPSHOT_GRACE, resolve: bool = False) -> DayLine:
+		"""A market data line for one symbol's numbers of the day, open until ``DayLine.close`` (its values stream
+		on: asking them again costs no request). The contract is not resolved first (a request saved; ``resolve``:
+		it is, e.g. after an ambiguous symbol's 200)."""
+		contract = await self._contracts.contract(symbol) if resolve else _contracts.to_contract(symbol)
+		await self._client.connect()
+		line = DayLine(self._client, symbol, grace)
+		line.open(contract)
+		return line
+
 	async def get_stock_snapshot(self, symbol: str, *, wait: float = SNAPSHOT_WAIT, grace: float = SNAPSHOT_GRACE,
 			resolve: bool = False) -> Snapshot | None:
-		"""One symbol's numbers of the day from a market data line, held until they came (alpacio's snapshot, as
-		IB has it): ``latest_trade`` IB's last (pre-market and after-hours trades included), ``latest_quote`` bid /
-		ask, ``daily_bar`` the day's open / high / low / volume with the last as close (its timestamp: now),
-		``prev_daily_bar`` the previous close (IB's close tick; its volume not known: 0). The line is held until
-		the last, the previous close and the volume came, the day's open / high / low and the quote at most
-		``grace`` s longer, all at most ``wait`` s (a symbol without a trade today has no last). ``delayed``: IB
-		sent delayed ticks (no subscription). None: IB knows no such stock (200) or sent nothing. IBKRError 101:
-		too many market data lines open (try again later). The contract is not resolved first (a request saved;
-		``resolve``: it is, e.g. after an ambiguous symbol's 200)."""
-		client = self._client
-		contract = await self._contracts.contract(symbol) if resolve else _contracts.to_contract(symbol)
-		values: dict[int, float] = {}
-		last_time: list[datetime] = []
-		delayed: list[bool] = []
-		loop = asyncio.get_running_loop()
-		done = loop.create_future()
-		errors: list = []
-		dropped: list[bool] = []
-		grace_handle: list[asyncio.TimerHandle] = []
-
-		def finish() -> None:
-			if not done.done():
-				done.set_result(None)
-
-		def on_msg(msg) -> None:
-			cls = type(msg)
-			if cls is TickPrice or cls is TickSize:
-				t = DELAYED.get(msg.tick_type, msg.tick_type)
-				if t != msg.tick_type:
-					delayed[:] = [True]
-				if cls is TickPrice:
-					if msg.price > 0:
-						values[t] = msg.price
-				elif msg.size is not None:
-					values[t] = float(msg.size)
-			elif cls is TickString and DELAYED.get(msg.tick_type, msg.tick_type) == LAST_TIMESTAMP and msg.value:
-				last_time[:] = [datetime.fromtimestamp(int(msg.value), timezone.utc)]
-			if CLOSE in values and VOLUME in values:
-				if LAST in values and all(k in values for k in (OPEN, HIGH, LOW, BID, ASK)):
-					finish()
-				elif not grace_handle:
-					grace_handle.append(loop.call_later(grace, finish))
-
-		def on_error(err) -> None:
-			if err.code in (10167, 10089, 10090, 10091, 10168, 10197):   # delayed instead / not subscribed: wait on
-				return
-			errors.append(err)
-			dropped.append(True)                     # the gateway ended the request: no cancel
-			finish()
-
-		await client.connect()
-		req_id = client.next_req_id()
-		client.subscribe(req_id, on_msg, on_error)
-		client.send(Out.REQ_MKT_DATA, 11, req_id, *contract.wire(), False, "", False, False, "")
+		"""One symbol's numbers of the day from a market data line held until they came, then closed
+		(``DayLine.snapshot``). None: IB knows no such stock (200) or sent nothing. IBKRError: IB refused (101:
+		too many market data lines open, try again later)."""
+		line = await self.open_day_line(symbol, grace=grace, resolve=resolve)
 		try:
-			await asyncio.wait_for(done, wait)
-		except asyncio.TimeoutError:
-			pass
+			await line.wait(wait)
 		finally:
-			for handle in grace_handle:
-				handle.cancel()
-			client.unsubscribe(req_id)
-			if client.is_ready and not dropped:
-				client.send(Out.CANCEL_MKT_DATA, 2, req_id)
-		if errors and not values:
-			if errors[0].code == 200:
-				return None
-			raise IBKRError(errors[0].code, errors[0].message, req_id)
-		last = values.get(LAST) or values.get(CLOSE)
-		if not last:
-			return None
-		now = datetime.now(timezone.utc)
-		trade = TradeData(timestamp=last_time[0] if last_time else now, price=values[LAST],
-			size=values.get(LAST_SIZE, 0.0)) if LAST in values else None
-		quote = QuoteData(timestamp=now, bid_price=values[BID], bid_size=values.get(BID_SIZE, 0.0),
-			ask_price=values[ASK], ask_size=values.get(ASK_SIZE, 0.0)) if BID in values and ASK in values else None
-		day = BarData(timestamp=now, open=values.get(OPEN, 0.0), high=values.get(HIGH, 0.0), low=values.get(LOW, 0.0),
-			close=last, volume=values.get(VOLUME, 0.0)) if VOLUME in values or OPEN in values else None
-		prev = BarData(timestamp=now, open=0.0, high=0.0, low=0.0, close=values[CLOSE], volume=0.0) \
-			if CLOSE in values else None
-		return Snapshot(latest_trade=trade, latest_quote=quote, daily_bar=day, prev_daily_bar=prev,
-			delayed=bool(delayed))
+			line.close()
+		return line.snapshot()
 
 	async def _snapshot(self, symbol: str, wait: float, want_quote: bool) -> tuple[QuoteData | None, TradeData | None]:
 		client = self._client
@@ -482,3 +419,107 @@ class MarketDataClient:
 			trade = TradeData(timestamp=last_time[0] if last_time else now, price=values[LAST],
 				size=values.get(LAST_SIZE, 0.0))
 		return quote, trade
+
+
+class DayLine:
+	"""An open market data line (reqMktData) collecting one symbol's numbers of the day as IB streams them:
+	``snapshot`` gives alpacio's snapshot from what has come: ``latest_trade`` IB's last (pre-market and after-hours
+	trades included), ``latest_quote`` bid / ask, ``daily_bar`` the day's open / high / low / volume with the last as
+	close (its timestamp: now), ``prev_daily_bar`` the previous close (IB's close tick; its volume not known: 0);
+	``delayed``: IB sent delayed ticks (no subscription). ``ready`` once the last, the previous close and the volume
+	came and the day's open / high / low and the quote too, or ``grace`` s after the first three (a symbol without a
+	trade today has no last; before the open IB sends no open / high / low)."""
+
+	def __init__(self, client: IBClient, symbol: str, grace: float = SNAPSHOT_GRACE) -> None:
+		self._client = client
+		self.symbol = symbol
+		self.grace = grace
+		self.values: dict[int, float] = {}
+		self.last_time: datetime | None = None
+		self.delayed = False
+		self.error = None                      # IB's error that ended the line (an ErrorMsg)
+		self.req_id = 0
+		self.closed = False
+		self._ready = asyncio.Event()
+		self._grace: asyncio.TimerHandle | None = None
+
+	@property
+	def ready(self) -> bool:
+		return self._ready.is_set()
+
+	def open(self, contract: Contract) -> None:
+		client = self._client
+		self.req_id = client.next_req_id()
+		client.subscribe(self.req_id, self._on_msg, self._on_error)
+		client.send(Out.REQ_MKT_DATA, 11, self.req_id, *contract.wire(), False, "", False, False, "")
+
+	async def wait(self, timeout: float) -> bool:
+		"""Until ``ready`` (or IB ended the line), at most ``timeout`` s."""
+		try:
+			await asyncio.wait_for(self._ready.wait(), timeout)
+		except asyncio.TimeoutError:
+			pass
+		return self.ready
+
+	def close(self) -> None:
+		"""The line cancelled (not when IB ended it, or the connection is gone)."""
+		if self.closed:
+			return
+		self.closed = True
+		if self._grace is not None:
+			self._grace.cancel()
+		self._client.unsubscribe(self.req_id)
+		if self._client.is_ready and self.error is None:
+			self._client.send(Out.CANCEL_MKT_DATA, 2, self.req_id)
+
+	def _done(self) -> None:
+		self._ready.set()
+
+	def _on_msg(self, msg) -> None:
+		cls = type(msg)
+		values = self.values
+		if cls is TickPrice or cls is TickSize:
+			t = DELAYED.get(msg.tick_type, msg.tick_type)
+			if t != msg.tick_type:
+				self.delayed = True
+			if cls is TickPrice:
+				if msg.price > 0:
+					values[t] = msg.price
+			elif msg.size is not None:
+				values[t] = float(msg.size)
+		elif cls is TickString and DELAYED.get(msg.tick_type, msg.tick_type) == LAST_TIMESTAMP and msg.value:
+			self.last_time = datetime.fromtimestamp(int(msg.value), timezone.utc)
+		if not self.ready and CLOSE in values and VOLUME in values:
+			if LAST in values and all(k in values for k in (OPEN, HIGH, LOW, BID, ASK)):
+				self._done()
+			elif self._grace is None:
+				self._grace = asyncio.get_running_loop().call_later(self.grace, self._done)
+
+	def _on_error(self, err) -> None:
+		if err.code in (10167, 10089, 10090, 10091, 10168, 10197):   # delayed instead / not subscribed: wait on
+			return
+		self.error = err                       # IB ended the line: no cancel
+		self._client.unsubscribe(self.req_id)
+		self._done()
+
+	def snapshot(self) -> Snapshot | None:
+		"""The numbers so far. None: IB knows no such stock (200) or sent no price. IBKRError: IB ended the line with
+		another error before any number came."""
+		values = self.values
+		if self.error is not None and not values:
+			if self.error.code == 200:
+				return None
+			raise IBKRError(self.error.code, self.error.message, self.req_id)
+		last = values.get(LAST) or values.get(CLOSE)
+		if not last:
+			return None
+		now = datetime.now(timezone.utc)
+		trade = TradeData(timestamp=self.last_time or now, price=values[LAST],
+			size=values.get(LAST_SIZE, 0.0)) if LAST in values else None
+		quote = QuoteData(timestamp=now, bid_price=values[BID], bid_size=values.get(BID_SIZE, 0.0),
+			ask_price=values[ASK], ask_size=values.get(ASK_SIZE, 0.0)) if BID in values and ASK in values else None
+		day = BarData(timestamp=now, open=values.get(OPEN, 0.0), high=values.get(HIGH, 0.0), low=values.get(LOW, 0.0),
+			close=last, volume=values.get(VOLUME, 0.0)) if VOLUME in values or OPEN in values else None
+		prev = BarData(timestamp=now, open=0.0, high=0.0, low=0.0, close=values[CLOSE],
+			volume=0.0) if CLOSE in values else None
+		return Snapshot(latest_trade=trade, latest_quote=quote, daily_bar=day, prev_daily_bar=prev, delayed=self.delayed)
