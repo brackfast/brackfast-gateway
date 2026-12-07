@@ -6,6 +6,14 @@ What each version brings, for users. The build writes the section of the version
 
 ## Unreleased
 
+- **Started by the apps**: Brackfast Orders (and later Charts and the Simulator) bring the gateway along and start
+  it when none runs on its port. Started so, its window opens minimized (unless it asks for the keys), and it ends
+  by itself once that app has closed and no client is connected any more. A gateway started by hand is never
+  stopped by an app.
+- **One gateway per port**: a second gateway started on a port in use says so and ends (before, it failed to listen).
+- **config.cfg**: when the gateway's folder has none, the shared `%APPDATA%\brackfastgw\config.cfg` (beside the
+  settings) is used, and a new template is written there; the gateway inside an app's folder always uses the shared
+  one. A config.cfg in the gateway's own folder is used as before.
 - **Earnings reports**: clients can ask for each company's earnings reports of the last ten years (the forms 8-K
   with item 2.02 at SEC EDGAR, with the time the SEC accepted them, so before the open or after the close can be
   told; older ones of companies filing very much, banks for instance, with their date only). Read with the sectors,

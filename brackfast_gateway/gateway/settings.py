@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import logging
 import os
-import sys
 from pathlib import Path
 
 import msgspec
 
+from .. import autostart
 from ..protocol import PORT
 
 log = logging.getLogger("brackfast_gateway.settings")
@@ -62,13 +62,7 @@ class GatewaySettings(msgspec.Struct, kw_only=True):
 
 
 def path() -> Path:
-	if sys.platform == "win32":
-		base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
-	elif sys.platform == "darwin":
-		base = Path.home() / "Library" / "Application Support"
-	else:
-		base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-	return base / "brackfastgw" / "settings.json"
+	return autostart.folder() / "settings.json"
 
 
 # Across versions (the file is in the user's folder: a new gateway finds the old one's): a value that does not fit

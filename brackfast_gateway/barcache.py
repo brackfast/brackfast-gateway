@@ -27,10 +27,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import re
 import sqlite3
-import sys
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -56,13 +54,8 @@ create index if not exists covered_series on covered (series, hi);
 def folder() -> Path:
 	"""The bar cache's folder, next to the gateway's settings (``gateway.settings.bar_cache_folder``, the same place:
 	a test says so): the programs on one computer share a source's file."""
-	if sys.platform == "win32":
-		base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
-	elif sys.platform == "darwin":
-		base = Path.home() / "Library" / "Application Support"
-	else:
-		base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-	return base / "brackfastgw" / "bar-cache"
+	from . import autostart
+	return autostart.folder() / "bar-cache"
 
 
 def _ts(t: datetime) -> int:

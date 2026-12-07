@@ -23,7 +23,7 @@ STARTING THE GATEWAY
 - Windows: double-click "brackfast-gateway.cmd".
 - Linux: double-click brackfast-gateway, or run ./brackfast-gateway in a terminal.
 
-The first start writes config.cfg into this folder (see "Your Alpaca account" below). If config.cfg
+The first start writes config.cfg (see "Your Alpaca account" below). If config.cfg
 has no API key, the window asks for one:
 
 1. Choose Paper or Live at the top.
@@ -45,6 +45,18 @@ Once logged in, the window shows:
 Keep the gateway running while you trade. Closing its window (after a confirmation) stops it, and
 your trading programs then lose their connection.
 
+Only one gateway runs per port: a second one started on the same port says so in its log and ends.
+
+
+STARTED BY BRACKFAST ORDERS, CHARTS OR SIMULATOR
+------------------------------------------------
+
+The Brackfast apps bring the gateway along and start it themselves when none is running: you need
+not start it first. A gateway started so opens its window minimized (in the taskbar), unless it
+has to ask for your API key. It ends by itself once the app that started it has closed and no
+program is connected to it any more (so closing Orders while Charts still uses it keeps it running).
+A gateway you started yourself is never stopped by an app.
+
 
 CONNECTING YOUR TRADING PROGRAM
 -------------------------------
@@ -59,8 +71,11 @@ The same for a paper and a live account. The port can be changed in the settings
 YOUR ALPACA ACCOUNT: config.cfg
 -------------------------------
 
-config.cfg in this folder holds the account. The gateway only reads it and never writes your keys
-into it. Open it with a text editor:
+config.cfg holds the account: the one in this folder if there is one, else the shared one in the
+settings folder (%APPDATA%\brackfastgw\config.cfg on Windows, ~/.config/brackfastgw/config.cfg on
+Linux). The gateway that comes with a Brackfast app always uses the shared one, so every app's
+gateway finds the same keys. The gateway only reads it and never writes your keys into it. Open it
+with a text editor:
 
     [alpaca]
     environment = paper        ; paper | live

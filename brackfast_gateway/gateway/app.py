@@ -7,8 +7,14 @@
 	brackfast-gateway --config other.cfg # another account file than config.cfg
 
 The account's credentials come from config.cfg in the gateway's folder (the project folder, or the
-folder of the executable), or from the file given with --config; the gateway only reads it. Port, local-only and data feed come from the
-settings (the window's gear), the command line overrides them.
+folder of the executable) when there is one there, else from the shared %APPDATA%/brackfastgw/config.cfg (always for
+a gateway inside an app's folder, which all apps' gateways find), or from the file given with --config; the gateway
+only reads it. Port, local-only and data feed come from the settings (the window's gear), the command line overrides
+them.
+
+An app (Brackfast Orders, Charts, Simulator) starts the gateway when none runs (``brackfast_gateway.autostart``), with
+``--owner <its pid>``: the window starts minimized (unless it has to ask for the keys), and the gateway stops once that
+app has exited and no client has been connected for 10 s. One gateway per port: a second one exits (the port's lock).
 """
 from __future__ import annotations
 
@@ -24,7 +30,7 @@ from pathlib import Path
 
 import msgspec
 
-from .. import __version__
+from .. import __version__, autostart
 from ..alpaca import Alpaca, AlpacaConfig, Credentials, load_config
 from ..protocol import PORT
 from . import redact, settings as settings_mod, updates as updates_mod
@@ -60,6 +66,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 	p.add_argument("--headless", action="store_true", help="no window")
 	p.add_argument("--simulate", action="store_true", help="a simulated account: orders stay in the gateway and fill "
 		"from Alpaca's quotes (also a setting)")
+	p.add_argument("--owner", type=int, default=0, metavar="PID", help="started by an app: stop once that process has "
+		"exited and no client is connected (the window starts minimized)")
 	p.add_argument("--log", default="", help="log file (default: brackfastgw-<environment>.log)")
 	return p.parse_args(argv)
 
@@ -84,8 +92,30 @@ def program_folder() -> Path:
 	return Path(__file__).resolve().parents[2]
 
 
-def config_path() -> Path:
-	return program_folder() / CONFIG_FILE
+APP_PACKAGES = ("brackfast_orders", "brackfast_charts", "brackfast_simulator")
+
+
+def inside_app(folder: Path | None = None) -> bool:
+	"""The gateway sits in an app's folder (an app's archive brings it along): next to that app's package."""
+	folder = folder or program_folder()
+	return any((folder / name).is_dir() for name in APP_PACKAGES)
+
+
+def shared_config_path() -> Path:
+	"""The account file all gateways find: %APPDATA%/brackfastgw/config.cfg, next to the settings."""
+	return autostart.folder() / CONFIG_FILE
+
+
+def config_path(folder: Path | None = None, shared: Path | None = None) -> Path:
+	"""config.cfg in the gateway's folder when there is one there (the gateway's own archive, as before), else the
+	shared one; a gateway inside an app's folder always the shared one (each app brings its own gateway: the keys must
+	be found by whichever starts)."""
+	folder = folder or program_folder()
+	shared = shared or shared_config_path()
+	own = folder / CONFIG_FILE
+	if not inside_app(folder) and own.is_file():
+		return own
+	return shared
 
 
 class Launcher:
@@ -196,10 +226,13 @@ def main(argv: list[str] | None = None) -> int:
 	else:
 		cfg = config_path()
 	old_cfg = program_folder().with_name(OLD_PROGRAM_FOLDER) / CONFIG_FILE
-	if not args.config and not cfg.is_file() and old_cfg.is_file():
+	own_cfg = program_folder() / CONFIG_FILE
+	if not args.config and not cfg.is_file() and old_cfg.is_file() and not inside_app():
+		cfg = own_cfg                                # into the gateway's own folder, as before
 		shutil.copy2(old_cfg, cfg)                   # unzipped next to the Alpaca Gateway: its account file
 		print(f"brackfastgw: {CONFIG_FILE} copied from {old_cfg.parent}", file=sys.stderr)
 	if not cfg.is_file():
+		cfg.parent.mkdir(parents=True, exist_ok=True)
 		cfg.write_text(TEMPLATE, encoding="utf-8")
 		print(f"brackfastgw: {cfg} did not exist: a template was written. Credentials left empty there are asked "
 			"for at start (and not stored).", file=sys.stderr)
@@ -217,6 +250,16 @@ def main(argv: list[str] | None = None) -> int:
 			return 2
 	elif args.live:
 		config = msgspec.structs.replace(config, environment="live")    # the login form's default
+	port = args.port or settings_mod.load(config.environment).port_for(config.environment)
+	lock = autostart.InstanceLock(port)
+	try:
+		locked = lock.acquire()
+	except OSError as exc:                       # no lock to be had (a read-only folder): run without one
+		print(f"brackfastgw: no instance lock ({exc})", file=sys.stderr)
+		locked = True
+	if not locked:
+		print(f"brackfastgw: a gateway already runs on port {port}", file=sys.stderr)
+		return 2
 	setup_logging(args.log or "brackfastgw.log")
 	try:
 		settings_mod.take_over_old_folder()
@@ -233,7 +276,10 @@ def main(argv: list[str] | None = None) -> int:
 			print(f"brackfastgw: no credentials in {cfg}: fill in key_id and secret_key (headless, nobody to ask)",
 				file=sys.stderr)
 			return 2
-		return _run_headless(make_core(config, args.host, args.port, args.simulate, source))
+		core = make_core(config, args.host, args.port, args.simulate, source)
+		if args.owner:
+			watch_owner(args.owner, lambda: len(core.clients), core.request_stop)
+		return _run_headless(core)
 
 	try:
 		from .window import GatewayWindow
@@ -241,11 +287,45 @@ def main(argv: list[str] | None = None) -> int:
 		print("brackfastgw: the window needs imgui-bundle (pip install brackfast-gateway[ui]); or use --headless", file=sys.stderr)
 		return 2
 	launcher = Launcher(config, host=args.host, port=args.port, simulate=args.simulate, source=source)
-	if not launcher.needs_login():
+	login = launcher.needs_login()
+	if not login:
 		launcher.start()                         # else the window asks for them first
-	GatewayWindow(launcher, update_check).run()
+	window = GatewayWindow(launcher, update_check, minimized=bool(args.owner) and not login)
+	if args.owner:
+		def stop() -> None:
+			if launcher.core is not None:
+				launcher.core.request_stop()        # the window closes when the gateway has stopped
+			else:
+				window.exit_requested = True        # at the login dialog: nothing to stop
+		watch_owner(args.owner, lambda: len(launcher.core.clients) if launcher.core is not None else 0, stop)
+	window.run()
 	launcher.stop()
 	return 1 if launcher.error is not None and not launcher.was_ready else 0
+
+
+def watch_owner(pid: int, clients, stop, *, watch: autostart.OwnerWatch | None = None,
+		interval: float = 1.0) -> threading.Thread:
+	"""``--owner``: a thread that calls ``stop`` once the app that started the gateway has exited and no client has
+	been connected for a while (autostart.OwnerWatch); ``clients`` gives the number connected."""
+	watch = watch or autostart.OwnerWatch(pid)
+	log = logging.getLogger("brackfast_gateway")
+	log.info("started by an app (pid %d): stopping once it has exited and no client is connected", pid)
+
+	def run() -> None:
+		while True:
+			try:
+				done = watch.check(clients())
+			except Exception:                       # a client list changing meanwhile: the next round
+				done = False
+			if done:
+				log.info("the app that started the gateway has exited and no client is connected: stopping")
+				stop()
+				return
+			threading.Event().wait(interval)
+
+	thread = threading.Thread(target=run, name="owner", daemon=True)
+	thread.start()
+	return thread
 
 
 def _run_headless(core: GatewayCore) -> int:

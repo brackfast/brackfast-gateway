@@ -61,13 +61,23 @@ so a history request asks Alpaca only for what is missing:
 The gateway is built in two halves for this: the market data (`market.py` for Alpaca) and the broker (`broker.py`: `AlpacaBroker`, or `sim.SimBroker`, which knows nothing
 of Alpaca).
 
-The account comes from `config.cfg` in the gateway's folder: the project folder, or the folder of
-the executable. If the file is missing, the gateway writes a template there. The gateway only reads
-it and never writes credentials. `--config FILE` takes another file instead (a relative
+The account comes from `config.cfg` in the gateway's folder (the project folder, or the folder of
+the executable) when there is one, else from the shared `%APPDATA%\brackfastgw\config.cfg` beside the settings,
+where the template is written when neither exists. A gateway inside an app's folder (next to `brackfast_orders/`,
+...) always uses the shared file. The gateway only reads it and never writes credentials. `--config FILE` takes another file instead (a relative
 name: in the current folder, else in the gateway's folder); it must exist, no template is written for it.
 
 If `key_id` / `secret_key` are empty, the window asks for them at start. Credentials entered there
 are kept in memory for that run only.
+
+### Started by an app
+
+`brackfast_gateway/autostart.py` (standard library only) is what the Brackfast apps use: `GatewayStarter.ensure()`
+starts `python -m brackfast_gateway --port N --owner <pid>` when nothing answers on the port and no gateway holds
+the port's lock (`%APPDATA%\brackfastgw\gateway-<port>.lock`, taken by every gateway at start, so one waiting at its
+login dialog counts too; a second gateway on a port exits with code 2). With `--owner` the window starts minimized
+(unless it must ask for the keys), and the gateway stops once that process has exited and no client has been
+connected for 10 s (`OwnerWatch`). A gateway started without `--owner` is never stopped by an app.
 
 What the gateway does:
 

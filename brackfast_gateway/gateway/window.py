@@ -262,7 +262,9 @@ def set_window_icon(viewport: imgui.ImGuiViewport) -> None:
 
 
 class GatewayWindow:
-	def __init__(self, launcher: Any, update_check: Any = None) -> None:
+	def __init__(self, launcher: Any, update_check: Any = None, minimized: bool = False) -> None:
+		self.minimized = minimized                               # started by an app: minimized once the window exists
+		self.exit_requested = False                              # set from another thread (the owner watch): close
 		self.launcher = launcher                                 # app.Launcher: starts / holds the gateway
 		self.updates = update_check or updates_mod.UpdateCheck()    # Settings -> About, and the note under the account
 		self.update_closed = ""                                  # the version whose note was closed with its x
@@ -354,6 +356,9 @@ class GatewayWindow:
 
 	def gui(self) -> None:
 		launcher = self.launcher
+		if self.exit_requested and launcher.core is None:
+			hello_imgui.get_runner_params().app_shall_exit = True
+			return
 		if self.interrupts:
 			if self.interrupts > 1 or launcher.core is None:
 				hello_imgui.get_runner_params().app_shall_exit = True
@@ -376,6 +381,9 @@ class GatewayWindow:
 		wp, ws = imgui.get_window_pos(), imgui.get_window_size()
 		self.center = imgui.ImVec2(wp.x + ws.x / 2, wp.y + ws.y / 2)
 		set_window_icon(imgui.get_window_viewport())    # once per OS window: the gateway's icon
+		if self.minimized and imgui.get_window_viewport().platform_window_created:
+			self.minimized = False
+			minimize_os_window(imgui.get_window_viewport())    # started by an app: in the taskbar, not in the way
 		self._title_bar()
 		imgui.begin_child("body", imgui.ImVec2(0, 0), imgui.ChildFlags_.always_use_window_padding)
 		core = launcher.core
