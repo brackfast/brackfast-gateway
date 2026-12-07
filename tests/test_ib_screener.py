@@ -11,11 +11,13 @@ import pytest
 
 from brackfast_gateway.gateway import ib
 from brackfast_gateway.gateway.core import GatewayCore
-from brackfast_gateway.gateway.ib_screener import DayNumbers, LinePool, day_numbers, part_of_day
+from brackfast_gateway.gateway.ib_screener import DayNumbers, LinePool, day_numbers, part_of_day, scan_request
+from brackfast_gateway.ibkrio.models import Contract
+from brackfast_gateway.ibkrio.models.ib import ScanRow
 from brackfast_gateway.ibkrio.errors import IBKRError
 from brackfast_gateway.ibkrio.models.market import BarData as IBBarData, Snapshot, TradeData
 from brackfast_gateway.protocol import (
-	Assets, BarData, GetAssets, GetSnapshots, Hello, PROTOCOL_VERSION, Snapshots, Welcome,
+	Assets, BarData, GetAssets, GetScan, GetSnapshots, Hello, PROTOCOL_VERSION, Scan, Snapshots, Welcome,
 )
 
 from fake_ib import FakeIBKR
@@ -191,6 +193,31 @@ async def test_assets_from_the_directory_and_snapshots_with_the_daily_bars():
 	await market.stop()
 
 
+def row(rank: int, symbol: str, sec_type: str = "STK", currency: str = "USD") -> ScanRow:
+	return ScanRow(rank, Contract(con_id=rank + 1, symbol=symbol, sec_type=sec_type, currency=currency))
+
+
+def test_a_scan_request_is_checked():
+	assert scan_request(" top_perc_gain ", {"priceAbove": 5.0, "volumeAbove": 1e6, "priceBelow": float("nan")}, 80) == \
+		("TOP_PERC_GAIN", {"priceAbove": 5, "volumeAbove": 1000000}, 50)
+	assert scan_request("HOT_BY_VOLUME", {"marketCapAbove1e6": 2.5}, 0)[1:] == ({"marketCapAbove1e6": 2.5}, 1)
+	with pytest.raises(ValueError, match="scan code"):
+		scan_request("TOP;priceAbove=1", {}, 50)
+	with pytest.raises(ValueError, match="scan filter"):
+		scan_request("TOP_PERC_GAIN", {"priceAbove;x": 1.0}, 50)
+
+
+async def test_a_scan_keeps_the_us_stocks_best_first():
+	ibkr = FakeIBKR()
+	ibkr.scans["TOP_PERC_GAIN"] = [row(0, "AAPL"), row(1, "BRK B"), row(2, "EURUSD", "CASH"), row(3, "SAP", currency="EUR"),
+		row(4, "AAPL"), row(5, "WSTNU.OLD"), row(6, "MSFT")]
+	market = market_on(ibkr, ny(7, 8))
+	assert "scanner" in market.features
+	assert await market.scan("top_perc_gain", {"priceAbove": 5.0}, 50) == ["AAPL", "BRK.B", "MSFT"]
+	assert ibkr.scanned == [("TOP_PERC_GAIN", {"priceAbove": 5}, 50)]
+	await market.stop()
+
+
 async def test_the_gateway_answers_assets_and_snapshots_on_ib():
 	ibkr = FakeIBKR()
 	source = ib.IBSource(ibkr=ibkr)
@@ -213,6 +240,16 @@ async def test_the_gateway_answers_assets_and_snapshots_on_ib():
 		await conn.send(GetSnapshots(request_id=3, symbols=[]))                  # the whole market: not on IB
 		snaps = await conn.wait(lambda m: isinstance(m, Snapshots) and m.request_id == 3)
 		assert snaps.snapshots == [] and "no the whole market" in snaps.text
+		ibkr.scans["HOT_BY_VOLUME"] = [row(0, "SPY"), row(1, "AAPL")]
+		await conn.send(GetScan(request_id=4, code="HOT_BY_VOLUME", filters={"priceAbove": 2.0}))
+		scan = await conn.wait(lambda m: isinstance(m, Scan) and m.request_id == 4)
+		assert scan.symbols == ["SPY", "AAPL"] and scan.code == "HOT_BY_VOLUME" and not scan.text
+		await conn.send(GetScan(request_id=5, code="NO_SUCH_SCAN"))              # IB refuses it: the text says so
+		scan = await conn.wait(lambda m: isinstance(m, Scan) and m.request_id == 5)
+		assert scan.symbols == [] and "162" in scan.text
+		await conn.send(GetScan(request_id=6, code="HOT_BY_VOLUME", filters={"bogus": 1.0}))
+		scan = await conn.wait(lambda m: isinstance(m, Scan) and m.request_id == 6)
+		assert scan.symbols == [] and "not a scan filter" in scan.text and len(ibkr.scanned) == 2
 	finally:
 		await session.close()
 		await core.stop()

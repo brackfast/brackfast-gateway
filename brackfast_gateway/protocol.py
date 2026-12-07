@@ -144,6 +144,17 @@ class GetSnapshots(Message, tag="get_snapshots"):
 	symbols: list[str] = msgspec.field(default_factory=list)
 
 
+class GetScan(Message, tag="get_scan"):
+	"""A market scan of the broker's own servers (IB's market scanner): ``code`` the scan (IB's scan codes,
+	"TOP_PERC_GAIN", "HOT_BY_VOLUME", ...), ``filters`` IB's filter tags and their values ("priceAbove",
+	"priceBelow", "volumeAbove", "marketCapAbove1e6", "marketCapBelow1e6"), answered with ``Scan``: the US stocks it
+	found, best first (``rows`` at most, IB sends 50 at most). Only when ``Welcome.features`` has "scanner"."""
+	request_id: int
+	code: str
+	filters: dict[str, float] = msgspec.field(default_factory=dict)
+	rows: int = 50
+
+
 class GetNews(Message, tag="get_news"):
 	"""The newest news about ``symbols`` (empty: the whole market's) (``limit`` at most, NEWS_MAX, newest first),
 	from ``start`` on (None: the newest whatever their age), answered with ``News``. Only when ``Welcome.features`` has "news" (Alpaca as the
@@ -184,7 +195,8 @@ class Welcome(Message, tag="welcome"):
 	account: str                        # account number
 	# what this gateway can answer beyond the first protocol 3 (older gateways send none; older clients ignore it):
 	# "assets" (GetAssets), "snapshots" (GetSnapshots with symbols), "market_snapshot" (GetSnapshots without),
-	# "symbol_search" (SearchSymbols), "news" (GetNews), "bars_many" (GetBarsMany), "earnings" (GetEarnings)
+	# "symbol_search" (SearchSymbols), "news" (GetNews), "bars_many" (GetBarsMany), "earnings" (GetEarnings),
+	# "scanner" (GetScan)
 	features: list[str] = msgspec.field(default_factory=list)
 
 
@@ -374,6 +386,14 @@ class Snapshots(Message, tag="snapshots"):
 	text: str = ""                      # error text when the request failed (snapshots empty)
 
 
+class Scan(Message, tag="scan"):
+	"""Answer to GetScan: the symbols the scan found, best first."""
+	request_id: int
+	code: str
+	symbols: list[str]
+	text: str = ""                      # error text when the scan failed (symbols empty)
+
+
 class NewsItem(msgspec.Struct, kw_only=True, omit_defaults=True):
 	"""One story: ``time`` when it was published (UTC), the symbols it is about, ``summary`` (may be empty), ``url``
 	its page at the source."""
@@ -435,10 +455,10 @@ class Event(Message, tag="event"):
 
 ClientMessage = (
 	Hello | SubmitBracket | SubmitOco | SubmitOrder | ReplaceOrder | CancelOrder | CancelAll | ClosePosition
-	| FlattenAll | GetBars | GetBarsMany | GetAssets | SearchSymbols | GetSnapshots | GetNews | GetEarnings | Subscribe | Unsubscribe
+	| FlattenAll | GetBars | GetBarsMany | GetAssets | SearchSymbols | GetSnapshots | GetScan | GetNews | GetEarnings | Subscribe | Unsubscribe
 )
 GatewayMessage = (
-	Welcome | Status | Account | Position | Order | Fill | Reply | Bars | BarsMany | Assets | Symbols | Snapshots | News | Earnings | Bar | Quote | Event
+	Welcome | Status | Account | Position | Order | Fill | Reply | Bars | BarsMany | Assets | Symbols | Snapshots | Scan | News | Earnings | Bar | Quote | Event
 )
 
 _encoder = msgspec.msgpack.Encoder()

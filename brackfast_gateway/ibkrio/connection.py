@@ -37,6 +37,7 @@ Listener = Callable[[Any], None]
 _FIRST_REQ_ID = 50_000_000
 # Errors that end a connection attempt (326: client id in use, 50x: socket problems).
 _CONNECT_ERRORS = frozenset({326, 502, 503, 504, 507})
+SCANNER_ERROR = 162                # IB's market scanner (an unknown scan code; a cancel confirmed)
 _REQUEST_REFUSED = 321
 
 
@@ -489,6 +490,9 @@ class IBClient:
 		code = err.code
 		if code in INFO_CODES:
 			self._log.info("%s (%d)", err.message, code)
+			return
+		if code == SCANNER_ERROR and "subscription cancelled" in err.message:   # (IB confirms a scan's cancel)
+			self._log.debug("%s (%d, id %d)", err.message, code, err.req_id)
 			return
 		if code in _CONNECT_ERRORS and self._api_ready is not None and not self._api_ready.done():
 			self._fail_connect(IBKRError(code, err.message, err.req_id))

@@ -21,9 +21,13 @@ What each version brings, for users. The build writes the section of the version
   (Nasdaq Trader's directory of listed US securities, with each one's kind and the SEC's sectors: the asset types and
   sectors filters work) and the numbers of a watchlist (up to 500 symbols): last, previous close, the day's volume,
   open, high and low, the previous day's volume (from the daily bars, kept in `ib.sqlite`). A watchlist of 30 takes
-  some 3 - 6 seconds the first time; its market data lines stay open while it is asked for (up to 30), so a refresh
+  some 3 - 6 seconds the first time; its market data lines stay open while it is asked for (up to 50), so a refresh
   costs IB nothing. Not on IB: the whole market as a screen's universe (IB Gateway stopped answering any data request
   after some 13,000 requests, twice in a test, until it was restarted), and the pre-market volume.
+- **IB's market scanner**: with IB a screener can ask IB's own scans (top gainers and losers, gaps, hot by volume,
+  most active, new 52-week highs and lows, ...) with filters for price, volume and market cap: IB looks through the
+  whole US market on its servers and sends the 50 best, for one request (about a second). Brackfast Charts uses it as
+  a screen's universe.
 - **Started by the apps**: Brackfast Orders (and later Charts and the Simulator) bring the gateway along and start
   it when none runs on its port. Started so, its window opens minimized (unless it asks for the keys), and it ends
   by itself once that app has closed and no client is connected any more. A gateway started by hand is never

@@ -1,9 +1,12 @@
 """ibkrio itself (moved with it from Brackfast Orders on 2026-12-07): IB news (providers, historical news paged
 backwards, repeats left out, the broad tape for the whole market) and history requests (none before 1980, daily
 pages going on from the oldest bar that came). No IB Gateway."""
+import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
+
+import pytest
 
 from brackfast_gateway.ibkrio.decoder import Decoder
 from brackfast_gateway.ibkrio.market_data import MarketDataClient, headline_of, news_text, news_time
@@ -197,3 +200,70 @@ async def test_a_day_line_collects_the_numbers_streams_on_and_cancels_once():
 	assert ended.ready and ended.snapshot() is None
 	ended.close()
 	assert sent.count(Out.CANCEL_MKT_DATA) == 1      # IB ended it: no cancel
+
+
+def test_decoding_a_scan_and_its_request():
+	from brackfast_gateway.ibkrio.models.ib import ScannerData, ScannerParameters
+	from brackfast_gateway.ibkrio.scanner import scan_fields
+	d = Decoder(178)
+	msg = d.decode([str(In.SCANNER_DATA), "3", "7", "2",
+		"0", "265598", "AAPL", "STK", "", "0", "", "SMART", "USD", "AAPL", "NMS", "NMS", "", "", "", "",
+		"1", "72063691", "BRK B", "STK", "", "0", "", "SMART", "USD", "BRK B", "NYSE", "BRK B", "", "", "", ""])
+	assert type(msg) is ScannerData and msg.req_id == 7
+	assert [(r.rank, r.contract.con_id, r.contract.symbol, r.contract.trading_class) for r in msg.rows] == \
+		[(0, 265598, "AAPL", "NMS"), (1, 72063691, "BRK B", "BRK B")]
+	assert d.decode([str(In.SCANNER_PARAMETERS), "1", "<ScanParameterResponse/>"]) == \
+		ScannerParameters("<ScanParameterResponse/>")
+	fields = scan_fields(9, "TOP_PERC_GAIN", {"priceAbove": 5, "volumeAbove": 1000000}, rows=20)
+	assert fields[:6] == (Out.REQ_SCANNER_SUBSCRIPTION, 9, 20, "STK", "STK.US.MAJOR", "TOP_PERC_GAIN")
+	assert fields[-2:] == ("priceAbove=5;volumeAbove=1000000;", "") and len(fields) == 25
+
+
+class ScanClient:
+	"""Answers a scan subscription with ``answer`` (a ScannerData's rows, or an error code), records what is sent."""
+
+	def __init__(self, answer):
+		self.answer, self.sent, self.subs, self.is_ready, self.n = answer, [], {}, True, 0
+
+	async def connect(self):
+		pass
+
+	def next_req_id(self):
+		self.n += 1
+		return self.n
+
+	def subscribe(self, req_id, on_msg, on_error):
+		self.subs[req_id] = (on_msg, on_error)
+
+	def unsubscribe(self, req_id):
+		self.subs.pop(req_id, None)
+
+	def send(self, *fields):
+		from brackfast_gateway.ibkrio.models.ib import ScannerData
+		self.sent.append(fields)
+		if fields[0] == Out.REQ_SCANNER_SUBSCRIPTION:
+			on_msg, on_error = self.subs[fields[1]]
+			loop = asyncio.get_running_loop()
+			if isinstance(self.answer, int):
+				loop.call_soon(on_error, SimpleNamespace(code=self.answer, message="Scanner type is invalid"))
+			elif self.answer is not None:
+				loop.call_soon(on_msg, ScannerData(fields[1], self.answer))
+
+
+async def test_a_scan_takes_the_first_list_and_cancels():
+	from brackfast_gateway.ibkrio.errors import IBKRError
+	from brackfast_gateway.ibkrio.models import Contract
+	from brackfast_gateway.ibkrio.models.ib import ScanRow
+	from brackfast_gateway.ibkrio.scanner import Scanner
+	rows = [ScanRow(0, Contract(symbol="AAPL", sec_type="STK"))]
+	client = ScanClient(rows)
+	assert await Scanner(client).scan("TOP_PERC_GAIN", {"priceAbove": 5}) == rows
+	assert client.sent[-1] == (Out.CANCEL_SCANNER_SUBSCRIPTION, 1, 1) and not client.subs
+	client = ScanClient(162)                       # IB refused it: no cancel (the subscription has ended)
+	with pytest.raises(IBKRError):
+		await Scanner(client).scan("NO_SUCH")
+	assert [f[0] for f in client.sent] == [Out.REQ_SCANNER_SUBSCRIPTION]
+	client = ScanClient(None)                      # no answer: TimeoutError, cancelled
+	with pytest.raises(TimeoutError):
+		await Scanner(client).scan("TOP_PERC_GAIN", timeout=0.05)
+	assert client.sent[-1][0] == Out.CANCEL_SCANNER_SUBSCRIPTION

@@ -274,6 +274,24 @@ class SymbolSample(msgspec.Struct):
 	description: str = ""
 
 
+class ScanRow(msgspec.Struct):
+	"""One instrument of a scanner's list: its rank (0 best) and contract."""
+	rank: int
+	contract: Contract
+	distance: str = ""
+	benchmark: str = ""
+	projection: str = ""
+
+
+class ScannerData(msgspec.Struct):
+	req_id: int
+	rows: list[ScanRow]
+
+
+class ScannerParameters(msgspec.Struct):
+	xml: str
+
+
 class SymbolSamples(msgspec.Struct):
 	req_id: int
 	samples: list[SymbolSample]

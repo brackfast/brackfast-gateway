@@ -21,7 +21,7 @@ from .. import __version__
 from ..alpaca import Alpaca
 from ..protocol import (
 	BARS_MANY, FINAL, NEWS_MAX, PROTOCOL_VERSION, Account, Assets, BarsMany, CancelAll, CancelOrder, ClosePosition, Earnings, Event, FlattenAll,
-	GetAssets, GetBars, GetBarsMany, GetEarnings, GetNews, GetSnapshots, Hello, Message, News, Order, Position, ReplaceOrder, Reply, SearchSymbols, Snapshots, Status,
+	GetAssets, GetBars, GetBarsMany, GetEarnings, GetNews, GetScan, GetSnapshots, Hello, Message, News, Order, Position, ReplaceOrder, Reply, Scan, SearchSymbols, Snapshots, Status,
 	SubmitBracket, SubmitOco, SubmitOrder, Subscribe, Symbols, Unsubscribe, Welcome, decode_client, encode,
 )
 from ..search import AssetSearch
@@ -452,6 +452,8 @@ class GatewayCore:
 				self._spawn(self._search_symbols(cmd, client))
 			case GetSnapshots():
 				self._spawn(self._get_snapshots(cmd, client))
+			case GetScan():
+				self._spawn(self._get_scan(cmd, client))
 			case GetNews():
 				self._spawn(self._get_news(cmd, client))
 			case GetEarnings():
@@ -755,6 +757,21 @@ class GatewayCore:
 			client.send(Snapshots(request_id=cmd.request_id, snapshots=[], text=str(exc)))
 			return
 		client.send(Snapshots(request_id=cmd.request_id, snapshots=snapshots, delay=delay))
+
+	async def _get_scan(self, cmd: GetScan, client: Client) -> None:
+		"""A scan of the broker's own market scanner (IB), where the data source has one."""
+		scan = getattr(self.market, "scan", None)
+		if scan is None or "scanner" not in getattr(self.market, "features", ()):
+			client.send(Scan(request_id=cmd.request_id, code=cmd.code, symbols=[],
+				text=f"{self.market.provider}: no market scanner"))
+			return
+		try:
+			symbols = await scan(cmd.code, dict(cmd.filters), cmd.rows)
+		except Exception as exc:
+			self.log.warning("scan %s failed: %s", cmd.code, exc)
+			client.send(Scan(request_id=cmd.request_id, code=cmd.code, symbols=[], text=str(exc)))
+			return
+		client.send(Scan(request_id=cmd.request_id, code=cmd.code, symbols=symbols))
 
 	async def _get_news(self, cmd: GetNews, client: Client) -> None:
 		"""The newest stories about the symbols, where the data source has news (Alpaca, IB's providers)."""

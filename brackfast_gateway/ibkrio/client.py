@@ -7,6 +7,7 @@ from .config import IBKRConfig, is_paper_account, load_config
 from .connection import IBClient
 from .contracts import Contracts
 from .market_data import MarketDataClient
+from .scanner import Scanner
 from .orders import OrderTracker
 from .streams import StockDataStream, TradingStream
 from .trading import TradingClient
@@ -53,6 +54,7 @@ class IBKR:
 		self.client.add_listener(self.tracker.on_message)
 		self.trading = TradingClient(self.client, self.contracts, self.tracker)
 		self.data = MarketDataClient(self.client, self.contracts, max_concurrent=max(1, history_at_once))
+		self.scanner = Scanner(self.client)
 		self._stocks: StockDataStream | None = None
 		self._orders: TradingStream | None = None
 

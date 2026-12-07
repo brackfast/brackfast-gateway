@@ -40,7 +40,9 @@ from ..ibkrio.models import (
 )
 from ..ibkrio.models.stream import Error as IBStreamError
 from . import kinds, redact
-from .ib_screener import DAY_BARS, DAYS_AT_ONCE, SNAPSHOTS_MAX, DayNumbers, LinePool, day_numbers, part_of_day
+from .ib_screener import (
+	DAY_BARS, DAYS_AT_ONCE, SCAN_SYMBOL, SCANS_AT_ONCE, SNAPSHOTS_MAX, DayNumbers, LinePool, day_numbers, part_of_day, scan_request,
+)
 
 log = logging.getLogger("brackfast_gateway.ib")
 
@@ -477,6 +479,7 @@ class IBMarket:
 		self._lines = LinePool(lambda symbol: self.ibkr.data.open_day_line(symbol))
 		self._days: dict[str, tuple[tuple, DayNumbers]] = {}    # symbol -> (part_of_day, its numbers from daily bars)
 		self._days_gate = asyncio.Semaphore(DAYS_AT_ONCE)
+		self._scan_gate = asyncio.Semaphore(SCANS_AT_ONCE)
 		self.cache = cache                        # a BarCache with cache_clock (None: every request goes to IB)
 		self.sectors = sectors if sectors is not None else Sectors(None, enabled=False)
 		self.publish = publish
@@ -501,7 +504,7 @@ class IBMarket:
 
 	@property
 	def features(self) -> tuple[str, ...]:
-		out = ("assets", "snapshots", "symbol_search", "sectors", "earnings") + (
+		out = ("assets", "snapshots", "scanner", "symbol_search", "sectors", "earnings") + (
 			("news",) if self.news else ())
 		return out if self.sectors.enabled else tuple(f for f in out if f not in ("earnings", "sectors"))
 
@@ -789,6 +792,16 @@ class IBMarket:
 		if missing:
 			await asyncio.gather(*(one(s) for s in missing))
 		return out
+
+	async def scan(self, code: str, filters: dict[str, float], rows: int = 50) -> list[str]:
+		"""IB's market scanner (``ib_screener.scan_request``): the US stocks of scan ``code`` with ``filters``,
+		best first; one request (the first list, then cancelled), SCANS_AT_ONCE at a time."""
+		code, filters, rows = scan_request(code, filters, rows)
+		async with self._scan_gate:
+			found = await self.ibkr.scanner.scan(code, filters, rows=rows)
+		out = [symbol_of(r.contract) for r in found if r.contract.sec_type == "STK"
+			and r.contract.currency in ("USD", "")]
+		return [s for s in dict.fromkeys(out) if SCAN_SYMBOL.match(s)]
 
 	# -- news, symbol search ----------------------------------------------------------------
 

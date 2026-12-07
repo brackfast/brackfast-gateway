@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-# Codes that are notifications, not errors (farm connections, ...).
+# Codes that are notifications, not errors (farm connections, a scan's "5 items retrieved" (165), ...).
 INFO_CODES = frozenset({
-	2100, 2103, 2104, 2105, 2106, 2107, 2108, 2109, 2119, 2150, 2157, 2158, 2168, 2169, 2170,
+	165, 2100, 2103, 2104, 2105, 2106, 2107, 2108, 2109, 2119, 2150, 2157, 2158, 2168, 2169, 2170,
 })
 # Order warnings: the order still goes ahead.
 WARNING_CODES = frozenset({

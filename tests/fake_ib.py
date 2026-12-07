@@ -199,6 +199,17 @@ class FakeIBKR:
 		self.samples: list = []
 		self.contracts = SimpleNamespace(search=self._search)
 		self.opened = 0
+		self.scans: dict[str, list] = {}           # scan code -> its ScanRows (an unknown code: IB's error 162)
+		self.scanned: list[tuple] = []            # (code, filters, rows) asked
+		self.scanner = SimpleNamespace(scan=self._scan)
+
+	async def _scan(self, code: str, filters=None, *, rows: int = 50, **kw):
+		from brackfast_gateway.ibkrio.errors import IBKRError
+		await asyncio.sleep(0)
+		self.scanned.append((code, dict(filters or {}), rows))
+		if code not in self.scans:
+			raise IBKRError(162, "Historical Market Data Service error message:Scanner type with code ... is invalid", 1)
+		return list(self.scans[code])[:rows]
 
 	async def _search(self, pattern: str):
 		await asyncio.sleep(0)

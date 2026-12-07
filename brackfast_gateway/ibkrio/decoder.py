@@ -19,7 +19,7 @@ from .models.ib import (
 	HistoricalTickLast, HistoricalTicks, IBOrder, ManagedAccounts, MarketDataType, NewsProvider, NewsProviders,
 	NextValidId, OpenOrder, OpenOrderEnd,
 	OrderBound, OrderState, OrderStatusMsg, PnL, PortfolioValue, PositionEnd, PositionMsg, RealTimeBar,
-	SymbolSample, SymbolSamples, TickByTickBidAsk, TickByTickLast, TickByTickMidPoint, TickGeneric,
+	ScannerData, ScannerParameters, ScanRow, SymbolSample, SymbolSamples, TickByTickBidAsk, TickByTickLast, TickByTickMidPoint, TickGeneric,
 	TickPrice, TickReqParams, TickSize, TickSnapshotEnd, TickString,
 )
 from .protocol import UNSET_DOUBLE, Fields, In, parse_datetime
@@ -76,6 +76,8 @@ class Decoder:
 			In.ACCOUNT_SUMMARY: lambda f: (f.skip(), AccountSummaryValue(f.int(), f.str(), f.str(), f.str(), f.str()))[1],
 			In.ACCOUNT_SUMMARY_END: lambda f: (f.skip(), AccountSummaryEnd(f.int()))[1],
 			In.SYMBOL_SAMPLES: self._symbol_samples,
+			In.SCANNER_PARAMETERS: lambda f: (f.skip(), ScannerParameters(f.str()))[1],
+			In.SCANNER_DATA: self._scanner_data,
 			In.TICK_REQ_PARAMS: lambda f: TickReqParams(f.int(), f.float(), f.str(), f.int()),
 			In.HEAD_TIMESTAMP: lambda f: HeadTimestamp(f.int(), f.str()),
 			In.PNL: lambda f: PnL(f.int(), f.opt_float(), f.opt_float(), f.opt_float()),
@@ -169,6 +171,21 @@ class Decoder:
 
 	def _news_providers(self, f: Fields) -> NewsProviders:
 		return NewsProviders([NewsProvider(f.str(), f.str()) for _ in range(f.int())])
+
+	def _scanner_data(self, f: Fields) -> ScannerData:
+		f.skip()  # version
+		req_id = f.int()
+		rows = []
+		for _ in range(f.int()):
+			rank = f.int()
+			c = Contract(con_id=f.int(), symbol=f.str(), sec_type=f.str(), last_trade_date=f.str(), strike=f.float(),
+				right=f.str(), exchange=f.str(), currency=f.str(), local_symbol=f.str())
+			f.skip()  # marketName
+			c.trading_class = f.str()
+			distance, benchmark, projection = f.str(), f.str(), f.str()
+			f.skip()  # legsStr
+			rows.append(ScanRow(rank, c, distance, benchmark, projection))
+		return ScannerData(req_id, rows)
 
 	def _symbol_samples(self, f: Fields) -> SymbolSamples:
 		req_id = f.int()

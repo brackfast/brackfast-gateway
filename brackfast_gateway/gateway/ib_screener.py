@@ -1,4 +1,4 @@
-"""A screener's data on Interactive Brokers (``IBMarket``'s features "assets", "sectors" and "snapshots";
+"""A screener's data on Interactive Brokers (``IBMarket``'s features "assets", "sectors", "snapshots" and "scanner";
 2026-12-07). IB has no list of assets and no snapshot of many symbols at once, so:
 
 - **The assets**: Nasdaq Trader's symbol directory (``kinds.listing``: every listed US security, its name, exchange
@@ -19,6 +19,10 @@ took some 5 minutes; but twice IB Gateway stopped answering any data request (ev
 restarted. So the gateway asks IB as little as it can: held lines, the daily bars once per part of the day, no
 market-wide snapshot. ``LinePool.opened`` counts the lines opened (logged every LOG_EVERY).
 
+- **IB's market scanner** ("scanner", GetScan): IB ranks the US stocks on its own servers (a scan code such as
+  "TOP_PERC_GAIN", filters as price, volume, market cap) and sends 50 at most: a universe of the whole market for one
+  request (about 1 s). ``scan_request`` checks the code and keeps only the filters of SCAN_FILTERS.
+
 IB's own numbers (seen on IB Gateway paper before the open, 2026-12-07): the last trade (pre-market trades too), the
 previous session's close (the close tick), today's volume in shares (pre-market too); no open, high or low before
 the open (0.0: not known). No pre-market volume (0.0).
@@ -27,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from collections import OrderedDict
 from datetime import date, datetime, time as dtime, timezone
@@ -37,9 +42,33 @@ from ..ibkrio.errors import IBKRError
 
 log = logging.getLogger("brackfast_gateway.ib")
 
+SCAN_CODE = re.compile(r"^[A-Z0-9_]{2,40}$")      # IB's scan codes ("TOP_PERC_GAIN"; it refuses unknown ones, 162)
+SCAN_FILTERS = ("priceAbove", "priceBelow", "volumeAbove", "avgVolumeAbove", "marketCapAbove1e6", "marketCapBelow1e6",
+	"changePercAbove", "changePercBelow")         # IB's filter tags a scan may have (market cap in millions of dollars)
+SCAN_ROWS = 50                                    # IB's most rows a scan sends
+SCAN_SYMBOL = re.compile(r"^[A-Z][A-Z0-9]{0,5}(\.[A-Z]{1,2})?$")   # a scan's symbols kept ("BRK.B"; not "WSTNU.OLD")
+SCANS_AT_ONCE = 2                                 # scans asked of IB at a time (IB allows 10 subscriptions)
+
+
+def scan_request(code: str, filters: dict[str, float], rows: int) -> tuple[str, dict[str, float], int]:
+	"""A scan as IB is asked it: the code checked (ValueError), the filters of SCAN_FILTERS with a finite value, the
+	rows within 1 .. SCAN_ROWS."""
+	code = code.strip().upper()
+	if not SCAN_CODE.match(code):
+		raise ValueError(f"not a scan code: {code!r}")
+	kept = {}
+	for tag, value in filters.items():
+		if tag not in SCAN_FILTERS:
+			raise ValueError(f"not a scan filter: {tag!r} (one of {', '.join(SCAN_FILTERS)})")
+		value = float(value)
+		if value == value and abs(value) != float("inf"):
+			kept[tag] = int(value) if value == int(value) else value
+	return code, kept, max(1, min(int(rows), SCAN_ROWS))
+
+
 SNAPSHOTS_MAX = 500                   # symbols a snapshot request may ask on IB (more: refused)
-HOLD = 30                             # market data lines kept open for snapshots (IB's default: 100 lines in all; the
-                                      # charts' live quotes use others)
+HOLD = 50                             # market data lines kept open for snapshots (IB's default: 100 lines in all; the
+                                      # charts' live quotes use others): a scan's 50 symbols
 AT_ONCE = 10                          # lines being opened at a time (beyond HOLD: closed once their numbers came)
 RATE = 12.0                           # lines opened a second at most (each a request; ibkrio paces to 45 messages)
 WAIT = 3.0                            # s a new line is waited for at most
