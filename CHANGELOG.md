@@ -10,6 +10,8 @@ What each version brings, for users. The build writes the section of the version
   orders with Day, Interactive Brokers limit and stop limit orders with Day or GTC (a plain stop gets IB's "Outside
   Regular Trading Hours is ignored"). Before, every broker had Alpaca's rule. Every `order` message says whether it
   is for the extended hours (`extended_hours`), also for orders placed elsewhere.
+- **IB: a stop order sent with outside RTH** is no longer reported as rejected: IB places it and only says the
+  attribute is ignored (2109); the order shows as working, without extended hours.
 - **Restart after Save**: settings saved while the gateway runs (another broker, port, data feed ...): it asks
   "Restart the gateway now?"; OK stops it and starts it again with the new settings, the same account and the
   keys entered at the login (no more quitting and starting it by hand). Cancel: they apply from the next start.

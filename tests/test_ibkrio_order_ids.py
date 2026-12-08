@@ -105,3 +105,18 @@ async def test_duplicates_every_time_give_up():
 	with pytest.raises(IBKRError) as refused:
 		await trading.submit_order(bracket())
 	assert refused.value.code == 103 and len(ib.placed) == 3 * DUPLICATE_TRIES
+
+
+async def test_outside_rth_ignored_2109_is_no_rejection():
+	"""IB places a stop with outside RTH and says the attribute is ignored (2109): placed, not rejected."""
+	def ignored(ib, order_id):
+		t = tracked(ib.tracker, order_id)
+		ib.tracker._on_error(ErrorMsg(order_id, 2109, "Order Event Warning: Attribute 'Outside Regular Trading Hours' "
+			"is ignored based on the order type and destination. PlaceOrder is now being processed."))
+		ib.tracker._ack(t)
+
+	trading, ib, updates = await client_with(ignored)
+	order = await trading.submit_order(OrderRequest.stop("SPY", "buy", 1, Decimal("2000"), extended_hours=True))
+	assert ib.placed == [8] and order.client_order_id
+	assert not any(u.event == "rejected" for u in updates)
+	assert tracked(ib.tracker, 8).status != "Inactive"

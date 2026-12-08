@@ -16,7 +16,7 @@ from decimal import Decimal
 from typing import Callable
 
 from .contracts import asset_class, symbol_of
-from .errors import WARNING_CODES, IBKRError
+from .errors import INFO_CODES, WARNING_CODES, IBKRError
 from .models.base import dec
 from .models.ib import (
 	CommissionReport, CompletedOrder, Contract, ErrorMsg, Execution, IBOrder, OpenOrder, OrderStatusMsg,
@@ -41,7 +41,9 @@ _TIF_TO_IB = {
 }
 _FINAL_IB = frozenset({"Filled", "Cancelled", "ApiCancelled", "Inactive"})
 # order errors that do not end the order
-_ORDER_NOTICES = WARNING_CODES | {202, 10148, 10147, 161}
+# an order's codes that leave it placed; INFO_CODES too: 2109 ("Outside Regular Trading Hours is ignored ... PlaceOrder
+# is now being processed", a stop with outside RTH) was taken for a rejection while IB had placed the order
+_ORDER_NOTICES = WARNING_CODES | INFO_CODES | {202, 10148, 10147, 161}
 DUPLICATE_ORDER_ID = 103          # the order id was used before (nextValidId too low): nothing placed
 ORDER_NOT_FOUND = 135             # a bracket leg whose parent was refused
 
