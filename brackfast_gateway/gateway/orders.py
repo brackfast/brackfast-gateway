@@ -541,7 +541,7 @@ class OrderTracker:
 			leg_ids=list(leg_ids or ()), limit_price=_f(ao.limit_price), stop_price=_f(ao.stop_price),
 			tif=ao.time_in_force, filled_qty=0.0 if count_fills else float(ao.filled_qty or 0),
 			avg_fill_price=None if count_fills else _f(ao.filled_avg_price), origin=origin, broker_id=ao.id,
-			created_at=ao.created_at, updated_at=ao.updated_at,
+			created_at=ao.created_at, updated_at=ao.updated_at, extended_hours=bool(ao.extended_hours),
 		)
 		self._register(order)
 		self.log.info("adopted %s %s %s %s qty %s limit %s stop %s as %s %s (alpaca %s)", ao.symbol, ao.side, ao.type,

@@ -35,7 +35,7 @@ market, so the version changed. Version 3 added `submit_oco`.
 | `hello` | `protocol` (3), `client` (name) | Opens the session. |
 | `submit_bracket` | `id`, `symbol`, `side`, `qty`, `take_profit`, `stop_loss`, `limit_price`?, `stop_price`?, `stop_loss_limit`?, `tif` (`gtc`) | An entry with a take profit leg and a stop loss leg: market (no price), limit (`limit_price`), stop (`stop_price`) or stop limit (both). The legs get the ids `<id>.tp` and `<id>.sl`. |
 | `submit_oco` | `id`, `symbol`, `side`, `qty`, `take_profit`, `stop_loss`, `stop_loss_limit`?, `tif` (`gtc`) | Exits of an open position, one cancels the other: a take profit (limit) with the id `id` and a stop loss with `<id>.sl`, whose `parent_id` is `id`. `side` is the exits' side (`sell` for a long position). |
-| `submit_order` | `id`, `symbol`, `side`, `qty`, `type`, `limit_price`?, `stop_price`?, `tif` (`day`), `extended_hours` | A single order of type `market`, `limit`, `stop` or `stop_limit`. |
+| `submit_order` | `id`, `symbol`, `side`, `qty`, `type`, `limit_price`?, `stop_price`?, `tif` (`day`), `extended_hours` | A single order of type `market`, `limit`, `stop` or `stop_limit`. `extended_hours`: it may also trade outside 9:30 - 16:00 New York; which types and tifs depends on the broker (`EXTENDED_HOURS` in protocol.py: Alpaca limit with `day`; IB limit and stop limit with `day` or `gtc`), else refused. |
 | `replace_order` | `id`, `limit_price`?, `stop_price`?, `qty`? | Changes a working order. The order keeps its `id`. |
 | `cancel_order` | `id` | Cancels an order. Cancelling an entry cancels its legs; cancelling either order of an OCO cancels both. |
 | `cancel_all` | `symbol` (`""` = all) | Cancels the working orders. |
@@ -71,7 +71,7 @@ Timeframes: `1m` `2m` `5m` `15m` `30m` `1h` `1D` `1W` `1M`.
 | `status` | `state` (`starting` / `ready` / `error` / `stopping`), `trading_connected`, `market_data_connected`, `clients`, `text` |
 | `account` | `account`, `currency`, `equity`, `last_equity` (at the previous close), `cash`, `buying_power`, `daytrade_count`, `pattern_day_trader`, `ts` |
 | `position` | `symbol`, `qty` (< 0 short; 0 = closed, sent once), `avg_price`, `current_price`, `market_value`, `unrealized_pl` |
-| `order` | `id`, `symbol`, `side`, `type`, `qty`, `status`, `role`, `parent_id`, `leg_ids`, `limit_price`, `stop_price`, `tif`, `filled_qty`, `avg_fill_price`, `origin`, `reason`, `broker_id`, `created_at`, `updated_at` |
+| `order` | `id`, `symbol`, `side`, `type`, `qty`, `status`, `role`, `parent_id`, `leg_ids`, `limit_price`, `stop_price`, `tif`, `filled_qty`, `avg_fill_price`, `origin`, `reason`, `broker_id`, `created_at`, `updated_at`, `extended_hours` (optional: older gateways do not send it) |
 | `fill` | `order_id`, `symbol`, `side`, `qty` (this fill), `price`, `ts`, `role` |
 | `reply` | `command`, `id`, `ok`, `text` |
 | `bars` | `request_id`, `symbol`, `timeframe`, `bars` (oldest first; each one an array `[ts, open, high, low, close, volume]`, `ts` = the bar's start), `text` (error), `name` (the instrument's name, e.g. `Apple Inc. Common Stock`; optional, "" when unknown) |

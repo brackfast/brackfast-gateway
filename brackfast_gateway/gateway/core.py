@@ -23,6 +23,7 @@ from ..protocol import (
 	BARS_MANY, FINAL, NEWS_MAX, PROTOCOL_VERSION, Account, Assets, BarsMany, CancelAll, CancelOrder, ClosePosition, Earnings, Event, FlattenAll,
 	GetAssets, GetBars, GetBarsMany, GetEarnings, GetNews, GetScan, GetSnapshots, Hello, Message, News, Order, Position, ReplaceOrder, Reply, Scan, SearchSymbols, Snapshots, Status,
 	SubmitBracket, SubmitOco, SubmitOrder, Subscribe, Symbols, Unsubscribe, Welcome, decode_client, encode,
+	extended_hours_problem,
 )
 from ..search import AssetSearch
 from .barcache import BarCache
@@ -596,13 +597,14 @@ class GatewayCore:
 				problem = "prices must be > 0"
 			elif cmd.tif not in ("day", "gtc", "ioc", "fok", "opg", "cls"):
 				problem = f"unknown tif {cmd.tif!r}"
-			elif cmd.extended_hours and (cmd.type != "limit" or cmd.tif != "day"):
-				problem = "extended hours: limit orders with tif day only"
+			elif cmd.extended_hours:
+				problem = extended_hours_problem(self.broker.name, cmd.type, cmd.tif) or None
 		if problem is not None:
 			self._reply(client, "submit_order", cmd.id, problem)
 			return problem
 		order = Order(id=cmd.id, symbol=symbol, side=cmd.side, type=cmd.type, qty=cmd.qty, status="pending",
-			limit_price=limit, stop_price=stop, tif=cmd.tif, origin=self._name(client), created_at=_now())
+			limit_price=limit, stop_price=stop, tif=cmd.tif, origin=self._name(client), created_at=_now(),
+			extended_hours=cmd.extended_hours)
 		problem = await self.broker.submit_order(order, cmd.extended_hours)
 		self._reply(client, "submit_order", cmd.id, problem, f"{cmd.side} {cmd.qty:g} {symbol} {cmd.type}")
 		return problem

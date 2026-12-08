@@ -347,7 +347,7 @@ class IBBroker:
 			role=role, parent_id=parent, leg_ids=legs, limit_price=_f(o.limit_price), stop_price=_f(o.stop_price),
 			tif=o.time_in_force, filled_qty=float(o.filled_qty or 0), avg_fill_price=_f(o.filled_avg_price),
 			origin=origin, reason=o.reason or "", broker_id=o.id, created_at=o.created_at,
-			updated_at=o.updated_at or _now())
+			updated_at=o.updated_at or _now(), extended_hours=bool(o.extended_hours))
 		if old is not None and _comparable(old) == _comparable(order):
 			return
 		self.orders[gid] = order

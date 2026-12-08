@@ -8,7 +8,7 @@ import pytest
 from brackfast_gateway.alpaca import Quote as AlpacaQuote, Trade
 from brackfast_gateway.gateway.core import GatewayCore
 from brackfast_gateway.protocol import (
-	PROTOCOL_VERSION, Bar, Bars, CancelOrder, GetBars, Hello, Order, Quote, Reply, Status, SubmitBracket, SubmitOco,
+	PROTOCOL_VERSION, Bar, Bars, CancelOrder, GetBars, Hello, Order, Quote, Reply, Status, SubmitBracket, SubmitOrder, SubmitOco,
 	Subscribe, Welcome,
 	decode_gateway, encode,
 )
@@ -302,3 +302,33 @@ async def test_oco_exits(gateway):
 		stop_loss_limit=94))
 	bad = [await conn.wait(lambda m, id=id: isinstance(m, Reply) and m.id == id and not m.ok) for id in ("e2", "e3")]
 	assert "above the stop loss" in bad[0].text and "at or above its stop" in bad[1].text
+
+
+def test_the_extended_hours_rule_is_the_brokers():
+	from brackfast_gateway.protocol import extended_hours_problem
+	assert extended_hours_problem("alpaca", "limit", "day") == ""
+	assert "limit orders only" in extended_hours_problem("alpaca", "stop_limit", "day")
+	assert "tif day only" in extended_hours_problem("alpaca", "limit", "gtc")
+	for kind in ("limit", "stop_limit"):                         # IB (paper test 2026-12-08)
+		for tif in ("day", "gtc"):
+			assert extended_hours_problem("ibkr", kind, tif) == ""
+	assert "limit and stop limit orders only" in extended_hours_problem("ibkr", "stop", "gtc")
+	assert extended_hours_problem("ibkr", "market", "day")
+	assert extended_hours_problem("simulated", "limit", "gtc") == extended_hours_problem("alpaca", "limit", "gtc")
+
+
+async def test_extended_hours_checked_by_the_broker_and_shown_on_the_order(gateway):
+	core, alpaca, connect = gateway
+	conn = await connect()
+	await conn.send(SubmitOrder(id="e1", symbol="AAPL", side="buy", qty=1, type="limit", limit_price=90, tif="day",
+		extended_hours=True))
+	o = await conn.wait(lambda m: isinstance(m, Order) and m.id == "e1" and m.status == "open")
+	assert o.extended_hours and o.tif == "day"
+	await conn.send(SubmitOrder(id="e2", symbol="AAPL", side="buy", qty=1, type="limit", limit_price=90, tif="gtc",
+		extended_hours=True))
+	bad = await conn.wait(lambda m: isinstance(m, Reply) and m.id == "e2" and not m.ok)
+	assert "tif day only" in bad.text                            # (Alpaca's rule: the fake is Alpaca)
+	core.broker.name = "ibkr"                                    # IB's rule: gtc and stop limits too
+	await conn.send(SubmitOrder(id="e3", symbol="AAPL", side="buy", qty=1, type="limit", limit_price=90, tif="gtc",
+		extended_hours=True))
+	assert (await conn.wait(lambda m: isinstance(m, Reply) and m.id == "e3")).ok

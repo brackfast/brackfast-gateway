@@ -70,7 +70,7 @@ class SubmitOrder(Message, tag="submit_order"):
 	limit_price: float | None = None
 	stop_price: float | None = None
 	tif: str = "day"
-	extended_hours: bool = False        # limit orders only
+	extended_hours: bool = False        # also outside 9:30 - 16:00: the broker's types and tifs (EXTENDED_HOURS)
 
 
 class ReplaceOrder(Message, tag="replace_order"):
@@ -260,9 +260,30 @@ class Order(Message, tag="order"):
 	broker_id: str = ""
 	created_at: datetime | None = None
 	updated_at: datetime | None = None
+	extended_hours: bool = False        # may trade outside 9:30 - 16:00 New York (IB: outside RTH)
 
 
 FINAL = frozenset({"filled", "canceled", "expired", "rejected"})
+
+# Which orders may trade in the extended hours (``SubmitOrder.extended_hours``), per broker (``Welcome.broker``):
+# (order types, tifs). Alpaca: limit orders with day only. IB (paper test 2026-12-08, IB Gateway): limit and stop
+# limit, day and gtc; a stop is placed with "Outside Regular Trading Hours is ignored" (2109), a market order has
+# no extended hours either. Another broker (the simulated one): Alpaca's rule.
+EXTENDED_HOURS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+	"alpaca": (frozenset({"limit"}), frozenset({"day"})),
+	"ibkr": (frozenset({"limit", "stop_limit"}), frozenset({"day", "gtc"})),
+}
+_TYPE_WORDS = {"limit": "limit", "stop_limit": "stop limit", "stop": "stop", "market": "market"}
+
+
+def extended_hours_problem(broker: str, order_type: str, tif: str) -> str:
+	"""Why an order of ``order_type`` and ``tif`` cannot trade in the extended hours at ``broker``; "" when it can."""
+	types, tifs = EXTENDED_HOURS.get(broker, EXTENDED_HOURS["alpaca"])
+	if order_type not in types:
+		return "extended hours: " + " and ".join(_TYPE_WORDS.get(t, t) for t in sorted(types)) + " orders only"
+	if tif not in tifs:
+		return "extended hours: tif " + " or ".join(sorted(tifs)) + " only"
+	return ""
 
 
 class Fill(Message, tag="fill"):
