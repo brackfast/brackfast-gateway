@@ -383,6 +383,37 @@ async def ib_gateway(tmp_path):
 	await core.stop()
 
 
+async def test_a_client_there_before_the_start_is_over_gets_the_whole_welcome():
+	"""A client that started the gateway connects while it starts: its Welcome waits until the account and the
+	features are known (it said no news to Brackfast Charts, which then showed none until a reconnect)."""
+	ibkr = FakeIBKR()
+	ibkr.data.news = [NewsArticle(id="n1", headline="SPY up", created_at=T0, symbols=["SPY"], source="BRFG")]
+	asked, go = asyncio.Event(), asyncio.Event()
+	providers = ibkr.data.get_news_providers
+
+	async def slow(timeout: float = 5.0):
+		asked.set()
+		await go.wait()
+		return await providers(timeout)
+	ibkr.data.get_news_providers = slow
+	source = ib.IBSource(ibkr=ibkr)
+	core = GatewayCore(market=ib.IBMarket(source), broker=ib.IBBroker(source), port=free_port())
+	start = asyncio.create_task(core.start())
+	await asked.wait()
+	async with aiohttp.ClientSession() as session:
+		conn = Conn(await session.ws_connect(f"ws://127.0.0.1:{core.port}/"))
+		await conn.send(Hello(protocol=PROTOCOL_VERSION, client="early"))
+		await asyncio.sleep(0.05)
+		assert not core.clients                   # no Welcome yet
+		go.set()
+		await start
+		welcome = await conn.wait(lambda m: isinstance(m, Welcome))
+		assert "news" in welcome.features and welcome.account == "DU123456"
+		status = await conn.wait(lambda m: isinstance(m, Status))
+		assert status.state == "ready"
+	await core.stop()
+
+
 async def test_the_gateway_on_ib(ib_gateway):
 	core, ibkr, connect = ib_gateway
 	conn = await connect()

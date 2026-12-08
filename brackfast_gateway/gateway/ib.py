@@ -538,10 +538,12 @@ class IBMarket:
 		self._listen()
 		await self.ibkr.stocks.start()
 		self.on_state()
-		try:                                      # news: only where the account has a provider
-			self.news = bool(await self.ibkr.data.get_news_providers(timeout=5.0))
-		except Exception as exc:
-			log.info("news providers: %s", exc)
+		for attempt in range(2):                  # news: only where the account has a provider
+			try:
+				self.news = bool(await self.ibkr.data.get_news_providers(timeout=5.0))
+				break
+			except Exception as exc:              # no answer in time: once more, else no news until a restart
+				log.warning("news providers (attempt %d): %s", attempt + 1, exc or type(exc).__name__)
 		loop = asyncio.get_running_loop()
 		self._tasks = [loop.create_task(self._quote_loop())]
 		if self.sectors.enabled:

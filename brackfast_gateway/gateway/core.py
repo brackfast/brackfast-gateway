@@ -33,6 +33,7 @@ from .sim import SimBroker, Simulation
 SYMBOL_RE = re.compile(r"^[A-Z][A-Z0-9.]{0,9}$")
 ID_RE = re.compile(r"^[A-Za-z0-9_\-:.]{1,48}$")
 HELLO_TIMEOUT = 5.0
+START_WAIT = 15.0          # s a client waits for its Welcome while the gateway starts (under the heartbeat's 30 s)
 MAX_OUTBOX = 20_000                     # queued messages; a client this far behind is disconnected
 UI_CLIENT = "gateway-ui"
 
@@ -169,6 +170,7 @@ class GatewayCore:
 		self._loops: list[asyncio.Task] = []
 		self._positions_soon: asyncio.TimerHandle | None = None
 		self._stopped = asyncio.Event()
+		self._started = asyncio.Event()             # the start is over (ready or failed): what a Welcome says is known
 		self._search = AssetSearch()                # SearchSymbols over the source's list of assets
 		self._stop_requested = False
 
@@ -190,9 +192,11 @@ class GatewayCore:
 			self.rest_ok = True
 			await self.market.start()
 		except Exception as exc:
+			self._started.set()
 			self._set_status("error", str(exc))
 			self.event("error", f"start failed: {exc}")
 			raise
+		self._started.set()
 		self._set_status("ready", "")
 		self._loops = [self._spawn(self._refresh_loop()), self._spawn(self._poll_loop()), self._spawn(self._snapshot_loop())]
 
@@ -363,6 +367,13 @@ class GatewayCore:
 			self.log.warning("connection from %s refused: %s", peer, problem)
 			await ws.close(code=aiohttp.WSCloseCode.POLICY_VIOLATION, message=problem.encode())
 			return ws
+		if not self._started.is_set():
+			# A client that is there before the start is over (one that started this gateway) waits for its Welcome:
+			# the account and the features (IB: whether it has news) are known only then, and a Welcome is sent once.
+			try:
+				await asyncio.wait_for(self._started.wait(), START_WAIT)
+			except asyncio.TimeoutError:
+				pass
 		names = {c.name for c in self.clients}
 		name, n = hello.client or "client", 2
 		while name in names:
