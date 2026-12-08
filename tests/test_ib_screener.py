@@ -125,6 +125,29 @@ async def test_the_pool_opens_a_symbol_once_and_at_once_lines_at_a_time():
 	await pool.stop()
 
 
+async def test_a_small_request_goes_before_a_large_one():
+	"""A watchlist's few symbols asked while a screen's many wait: theirs are opened next (they waited behind the
+	screens' 550 symbols after a start, half a minute), also one the large request asked for too."""
+	release = asyncio.Event()
+	opened: list[str] = []
+
+	async def open_line(symbol: str) -> Line:
+		opened.append(symbol)
+		return Line(symbol, release=release)
+
+	pool = LinePool(open_line, hold=50, at_once=2, rate=1000.0)
+	many = [f"S{n}" for n in range(8)]
+	large = asyncio.ensure_future(pool.get(many))
+	await asyncio.sleep(0.01)
+	small = asyncio.ensure_future(pool.get(["W1", "S7", "W2"]))
+	await asyncio.sleep(0.01)
+	assert opened == ["S0", "S1"]
+	release.set()
+	assert sorted(await small) == ["S7", "W1", "W2"] and len(await large) == 8
+	assert set(opened[2:5]) == {"W1", "W2", "S7"} and len(opened) == 10
+	await pool.stop()
+
+
 async def test_the_pool_waits_when_no_line_is_free_and_reports_errors(monkeypatch):
 	from brackfast_gateway.gateway import ib_screener
 	from types import SimpleNamespace as E

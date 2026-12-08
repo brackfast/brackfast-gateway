@@ -41,7 +41,7 @@ from ..ibkrio.models import (
 from ..ibkrio.models.stream import Error as IBStreamError
 from . import kinds, redact
 from .ib_screener import (
-	DAY_BARS, DAYS_AT_ONCE, SCAN_SYMBOL, SCANS_AT_ONCE, SNAPSHOTS_MAX, DayNumbers, LinePool, day_numbers, part_of_day, scan_request,
+	DAY_BARS, DAYS_AT_ONCE, SCAN_SYMBOL, SCANS_AT_ONCE, SNAPSHOTS_MAX, DayNumbers, LinePool, SmallFirst, day_numbers, part_of_day, scan_request,
 )
 
 log = logging.getLogger("brackfast_gateway.ib")
@@ -482,7 +482,7 @@ class IBMarket:
 		self._sectored: tuple[int, list[AssetData], list[AssetData]] | None = None   # (sectors' version, list, with them)
 		self._lines = LinePool(lambda symbol: self.ibkr.data.open_day_line(symbol))
 		self._days: dict[str, tuple[tuple, DayNumbers]] = {}    # symbol -> (part_of_day, its numbers from daily bars)
-		self._days_gate = asyncio.Semaphore(DAYS_AT_ONCE)
+		self._days_gate = SmallFirst(DAYS_AT_ONCE)   # (a watchlist's symbols before a screen's hundreds)
 		self._scan_gate = asyncio.Semaphore(SCANS_AT_ONCE)
 		self.cache = cache                        # a BarCache with cache_clock (None: every request goes to IB)
 		self.sectors = sectors if sectors is not None else Sectors(None, enabled=False)
@@ -779,7 +779,7 @@ class IBMarket:
 		out: dict[str, DayNumbers] = {}
 
 		async def one(symbol: str) -> None:
-			async with self._days_gate:
+			async with self._days_gate.of(len(missing)):
 				try:
 					rows = await self._rows(symbol, "1D", now - timedelta(days=DAY_BARS * 2 + 7), now, DAY_BARS)
 				except Exception as exc:

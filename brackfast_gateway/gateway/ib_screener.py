@@ -125,6 +125,61 @@ def day_numbers(rows: list, now: datetime) -> DayNumbers:
 	return DayNumbers()
 
 
+class SmallFirst:
+	"""``n`` at a time, the waiting ones of the smallest request first (among equals the one that came first): a
+	watchlist's dozen symbols do not wait behind a screen's five hundred (they did: half a minute after a start).
+	``async with gate.of(size, key)``; ``hurry(key, size)``: a waiting ``key`` asked again by a smaller request."""
+
+	def __init__(self, n: int) -> None:
+		self.free = n
+		self._waiting: list[list] = []                # [size, number, future, key]
+		self._number = 0
+
+	def of(self, size: int, key: Any = None) -> "_Turn":
+		return _Turn(self, size, key)
+
+	def hurry(self, key: Any, size: int) -> None:
+		for entry in self._waiting:
+			if entry[3] == key and entry[0] > size:
+				entry[0] = size
+
+	async def _enter(self, size: int, key: Any) -> None:
+		if self.free > 0:
+			self.free -= 1
+			return
+		self._number += 1
+		entry = [size, self._number, asyncio.get_running_loop().create_future(), key]
+		self._waiting.append(entry)
+		try:
+			await entry[2]
+		except asyncio.CancelledError:
+			if entry in self._waiting:
+				self._waiting.remove(entry)
+			elif not entry[2].cancelled():            # its turn had come: handed on
+				self._leave()
+			raise
+
+	def _leave(self) -> None:
+		while self._waiting:
+			entry = min(self._waiting, key=lambda e: (e[0], e[1]))
+			self._waiting.remove(entry)
+			if not entry[2].done():
+				entry[2].set_result(None)
+				return
+		self.free += 1
+
+
+class _Turn:
+	def __init__(self, gate: SmallFirst, size: int, key: Any) -> None:
+		self.gate, self.size, self.key = gate, size, key
+
+	async def __aenter__(self) -> None:
+		await self.gate._enter(self.size, self.key)
+
+	async def __aexit__(self, *_exc: Any) -> None:
+		self.gate._leave()
+
+
 class LinePool:
 	"""IB's snapshots from market data lines (``open_line``: symbol -> an open ibkrio DayLine): up to ``hold`` kept
 	open, the one asked for longest ago closed first (never one of the request at hand); ``at_once`` being opened at a
@@ -136,7 +191,7 @@ class LinePool:
 		self.open_line = open_line
 		self.hold, self.rate, self.wait, self.idle, self.clock = hold, rate, wait, idle, clock
 		self.at_once = at_once
-		self._gate: asyncio.Semaphore | None = None
+		self._gate = SmallFirst(at_once)                     # lines being opened: a small request's first
 		self._lines: OrderedDict[str, Any] = OrderedDict()   # symbol -> its held line, the one asked for longest ago first
 		self._used: dict[str, float] = {}                    # symbol -> when its line was last asked for
 		self._opening: dict[str, asyncio.Future] = {}        # symbol -> its snapshot while its line opens
@@ -165,8 +220,6 @@ class LinePool:
 
 	async def get(self, symbols: list[str]) -> dict[str, Any]:
 		"""The symbols' snapshots (those IB has: the others left out)."""
-		if self._gate is None:
-			self._gate = asyncio.Semaphore(self.at_once)
 		self._sweep()
 		wanted = list(dict.fromkeys(symbols))
 		mine = set(wanted)
@@ -184,6 +237,7 @@ class LinePool:
 		self._lines.pop(symbol, None)
 		future = self._opening.get(symbol)
 		if future is not None:
+			self._gate.hurry(symbol, len(mine))      # (waiting for a larger request's turn: this one's instead)
 			return await asyncio.shield(future)
 		future = self._opening[symbol] = asyncio.get_running_loop().create_future()
 		try:
@@ -215,7 +269,7 @@ class LinePool:
 		return True
 
 	async def _open(self, symbol: str, mine: set[str]) -> Any:
-		async with self._gate:
+		async with self._gate.of(len(mine), symbol):
 			line = None
 			for _ in range(LINES_FULL_TRIES):
 				await self._pace()
