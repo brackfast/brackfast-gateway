@@ -359,6 +359,46 @@ async def test_news():
 	await market.stop()
 
 
+async def test_news_are_kept():
+	"""A symbol's headlines asked again: kept ones within NEWS_FRESH, later only the newest asked from IB, and the
+	kept ones where IB gives no answer (IB took 1 to 10 s for the same question, sometimes it did not answer)."""
+	day = datetime(2026, 12, 7, tzinfo=timezone.utc)
+
+	def story(n: int, hour: int) -> NewsArticle:
+		return NewsArticle(id=f"n{n}", headline=f"Story {n}", created_at=day + timedelta(hours=hour), symbols=["NVDA"], source="DJ-N")
+	ibkr = FakeIBKR()
+	ibkr.data.news = [story(2, 12), story(1, 10)]
+	market = ib.IBMarket(ib.IBSource(ibkr=ibkr))
+	await market.start()
+	calls = ibkr.data.news_calls
+	first = await market._news_through(["NVDA"], 50, day, 100.0)
+	assert [n.id for n in first] == ["n2", "n1"] and len(calls) == 1
+	# again at once, also a shorter span: no request
+	assert [n.id for n in await market._news_through(["nvda"], 50, day, 110.0)] == ["n2", "n1"]
+	assert [n.id for n in await market._news_through(["NVDA"], 50, day + timedelta(hours=11), 120.0)] == ["n2"]
+	assert len(calls) == 1
+	# later: only from shortly before the newest kept one on
+	ibkr.data.news.insert(0, story(3, 13))
+	assert [n.id for n in await market._news_through(["NVDA"], 50, day, 200.0)] == ["n3", "n2", "n1"]
+	assert len(calls) == 2 and calls[-1][2] == day + timedelta(hours=12) - ib.NEWS_OVERLAP
+	# IB does not answer: the kept ones
+	ibkr.data.news_fails = True
+	assert [n.id for n in await market._news_through(["NVDA"], 50, day, 300.0)] == ["n3", "n2", "n1"]
+	# a longer span than kept: all of it asked; nothing kept for another symbol: the error
+	with pytest.raises(TimeoutError):
+		await market._news_through(["AMZN"], 50, day, 300.0)
+	ibkr.data.news_fails = False
+	ibkr.data.news.append(story(0, -30))
+	older = await market._news_through(["NVDA"], 50, day - timedelta(days=2), 310.0)
+	assert [n.id for n in older] == ["n3", "n2", "n1", "n0"] and calls[-1][2] == day - timedelta(days=2)
+	# as many as asked for: there may be more, so that answer is not taken as all there is
+	assert [n.id for n in await market._news_through(["TSLA"], 2, day, 400.0)] == ["n3", "n2"]
+	n = len(calls)
+	await market._news_through(["TSLA"], 2, day, 401.0)
+	assert len(calls) == n + 1
+	await market.stop()
+
+
 # -- end to end ----------------------------------------------------------------------------
 
 @pytest.fixture

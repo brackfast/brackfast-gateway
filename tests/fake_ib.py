@@ -151,6 +151,8 @@ class FakeStocks:
 class FakeData:
 	def __init__(self) -> None:
 		self.news: list = []
+		self.news_calls: list = []               # (symbols, limit, start) of each get_news
+		self.news_fails = False                  # get_news raises (IB gave no answer)
 		self.bars: dict[str, list] = {}
 		self.snapshots: dict = {}                # symbol -> ibkrio Snapshot (missing: IB does not know it)
 		self.snapshot_calls: list[str] = []
@@ -164,7 +166,10 @@ class FakeData:
 		return ["BRFG"] if self.news else []
 
 	async def get_news(self, symbols, limit=50, start=None):
-		return self.news[:limit]
+		self.news_calls.append((list(symbols), limit, start))
+		if self.news_fails:
+			raise TimeoutError("no answer to request 1 within 10 s")
+		return [n for n in self.news if start is None or n.created_at >= start][:limit]
 
 	async def get_stock_bars(self, params, **_kw):
 		rows = [b for b in self.bars.get(params.symbols[0], ()) if params.start <= b.timestamp <= params.end]

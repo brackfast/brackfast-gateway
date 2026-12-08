@@ -63,6 +63,10 @@ SEARCH_KEEP = 200                                # searches' answers kept (Backs
 HISTORY_AT_ONCE = 6                              # history requests open at a time on IB Gateway (IB allows 50)
 TWS_PORTS = (7496, 7497)                         # TWS's own ports: it answers history requests one after the other
 CANCEL_WAIT = 10.0                               # s: until IB confirmed cancels before a close (IB rejects it meanwhile)
+NEWS_FRESH = 30.0                                # s: a symbol's kept headlines answer without asking IB again
+NEWS_OVERLAP = timedelta(minutes=15)             # asked again from this long before the newest kept headline
+NEWS_SYMBOLS = 300                               # symbols (and the whole market) whose headlines are kept
+NEWS_ITEMS = 2000                                # headlines kept per symbol
 WARM_DELAY = 5.0                                 # s after the start: the earnings reports' companies asked (sectors.py)
 WARM_TICK = 30 * 60.0                            # s: ... again this often (new reports; sectors.EARN_SCAN)
 ASSETS_KEEP = timedelta(hours=12)                # the symbol directory (the assets) read again after this
@@ -486,6 +490,7 @@ class IBMarket:
 		self.on_state: Callable[[], None] = lambda: None
 		self.quote_interval = quote_interval
 		self.news = False                         # the account has news providers (asked at the start)
+		self._news_kept: dict[tuple[str, ...], KeptNews] = {}    # the symbols asked -> their headlines (``get_news``)
 		self._quote_refs: dict[str, int] = {}
 		self._bar_refs: dict[str, int] = {}
 		self._quotes: dict[str, IBQuote] = {}     # the newest quote not sent yet
@@ -810,9 +815,45 @@ class IBMarket:
 	async def get_news(self, symbols: list[str], limit: int, start: datetime | None) -> list[NewsItem]:
 		"""Headlines of the account's IB news providers (Briefing.com, Dow Jones, ...): per symbol, or without
 		symbols the providers' broad tapes. IB has no summary or link; the source is the provider's code."""
-		found = await self.ibkr.data.get_news(symbols, limit=limit, start=start)
-		return [NewsItem(id=n.id, time=n.created_at, headline=n.headline, source=n.source, symbols=n.symbols)
-			for n in found]
+		return await self._news_through(symbols, limit, start, asyncio.get_running_loop().time())
+
+	async def _news_through(self, symbols: list[str], limit: int, start: datetime | None, now: float) -> list[NewsItem]:
+		"""``get_news`` through what is kept (in memory, per run): IB answers the same question in 1 to 10 s and
+		sometimes not at all, and a client asks a symbol again whenever it is shown and every minute. Kept headlines
+		that reach back to ``start``: within NEWS_FRESH they are the answer; later IB is asked only from shortly
+		before the newest kept one on, and where IB fails the kept ones answer. Else: all of it from IB."""
+		key = tuple(sorted({s.upper() for s in symbols if s}))
+		kept = self._news_kept.get(key)
+		covered = kept is not None and start is not None and kept.since is not None and kept.since <= start
+		if covered and now - kept.at < NEWS_FRESH:
+			return kept.answer(limit, start)
+		if covered and kept.items:
+			newest = max(n.time for n in kept.items.values())
+			try:
+				found = await self.ibkr.data.get_news(symbols, limit=limit, start=max(start, newest - NEWS_OVERLAP))
+			except Exception as exc:
+				log.warning("news %s: %s; the kept headlines instead", ",".join(key) or "market", exc or type(exc).__name__)
+				return kept.answer(limit, start)
+			if len(found) < limit:                # (as many as asked: there may be more in between, all again)
+				kept.add(found, now)
+				return kept.answer(limit, start)
+		try:
+			found = await self.ibkr.data.get_news(symbols, limit=limit, start=start)
+		except Exception:
+			if covered:
+				return kept.answer(limit, start)
+			raise
+		if kept is None:
+			if len(self._news_kept) >= NEWS_SYMBOLS:
+				self._news_kept.pop(next(iter(self._news_kept)))
+			kept = self._news_kept[key] = KeptNews()
+		# everything from ``start`` on is known only when IB had fewer than asked for
+		whole = start is not None and len(found) < limit
+		kept.since = (start if kept.since is None else min(kept.since, start)) if whole else None
+		if not whole:
+			kept.items.clear()
+		kept.add(found, now)
+		return kept.answer(limit, start)
 
 	async def search_symbols(self, query: str, limit: int) -> list[AssetData] | None:
 		"""IB's US stocks and ETFs matching ``query``, one search at a time and SEARCH_GAP apart (IB's limit). None: a
@@ -842,6 +883,28 @@ class IBMarket:
 						self._searched.pop(next(iter(self._searched)))
 					self._searched[q] = found
 		return found[:max(1, limit)]
+
+
+class KeptNews:
+	"""One question's headlines kept by ``IBMarket`` (a symbol's, or the whole market's)."""
+
+	def __init__(self) -> None:
+		self.items: dict[str, NewsItem] = {}
+		self.since: datetime | None = None        # every headline from then on is kept (None: not known)
+		self.at = 0.0                             # the loop's time IB was asked last
+
+	def add(self, found: list, now: float) -> None:
+		for n in found:
+			self.items[n.id] = NewsItem(id=n.id, time=n.created_at, headline=n.headline, source=n.source, symbols=n.symbols)
+		if len(self.items) > NEWS_ITEMS:
+			newest = sorted(self.items.values(), key=lambda n: n.time, reverse=True)[:NEWS_ITEMS]
+			self.items = {n.id: n for n in newest}
+			self.since = None if self.since is None else max(self.since, newest[-1].time)
+		self.at = now
+
+	def answer(self, limit: int, start: datetime | None) -> list[NewsItem]:
+		found = [n for n in self.items.values() if start is None or n.time >= start]
+		return sorted(found, key=lambda n: n.time, reverse=True)[:limit]
 
 
 def us_stocks(samples: list, query: str) -> list[AssetData]:
