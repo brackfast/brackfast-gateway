@@ -122,6 +122,9 @@ the same account; connected clients lose their connection meanwhile.
 - Allow local connections only: on by default, so that only programs on this computer can connect.
   Turn it off only to trade from another computer in a network you trust: any computer that
   reaches the port can then trade your account.
+- Exceptions: with local connections only, the IP addresses of other computers that may connect
+  too, separated by commas (for example 192.168.1.20, 192.168.1.21; a whole network as
+  192.168.1.0/24). Every other computer is refused. Each computer listed can trade your account.
 - Quotes, Forming bar: how often, at most, the gateway sends a symbol's newest quote and its
   forming one-minute bar to your trading programs, in milliseconds (default 100 and 250).
 - Check for updates at start (the About tab, saved at once): on by default (see Updates).

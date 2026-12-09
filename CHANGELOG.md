@@ -6,6 +6,9 @@ What each version brings, for users. The build writes the section of the version
 
 ## Unreleased
 
+- **Exceptions to local connections only**: Settings, Gateway tab, under "Allow local connections only": the IP
+  addresses of other computers that may connect too (separated by commas; a whole network as 192.168.1.0/24). Any
+  other computer is refused. With exceptions the gateway listens on every network interface; `--host` ignores them.
 - **Extended hours by broker**: which orders may trade outside 9:30 - 16:00 depends on the broker now: Alpaca limit
   orders with Day, Interactive Brokers limit and stop limit orders with Day or GTC (a plain stop gets IB's "Outside
   Regular Trading Hours is ignored"). Before, every broker had Alpaca's rule. Every `order` message says whether it

@@ -6,6 +6,7 @@ options (--port, --host) override these settings.
 """
 from __future__ import annotations
 
+import ipaddress
 import logging
 import os
 from pathlib import Path
@@ -48,6 +49,7 @@ class GatewaySettings(msgspec.Struct, kw_only=True):
 	stock_feed: str = ""                     # "" = the account config's stock_feed
 	port: int = 0                            # 0 = the default port (4102, paper and live)
 	local_only: bool = True                  # listen on 127.0.0.1 only, else on all interfaces
+	exceptions: list[str] = []               # with local_only: these IPs (or networks, 192.168.1.0/24) accepted too
 	quote_interval_ms: int = 100             # quotes to the clients at most this often per symbol (the newest)
 	bar_interval_ms: int = 250               # the forming 1m bar at most this often per symbol, when it changed
 	check_updates: bool = True               # at start: a newer version on the website? (updates.py)
@@ -66,7 +68,50 @@ class GatewaySettings(msgspec.Struct, kw_only=True):
 
 	@property
 	def host(self) -> str:
-		return "127.0.0.1" if self.local_only else "0.0.0.0"
+		"""Local only without exceptions: 127.0.0.1; with exceptions all interfaces, the gateway refusing the others
+		(``allowed``)."""
+		return "127.0.0.1" if self.local_only and not self.allowed() else "0.0.0.0"
+
+	def allowed(self) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network] | None:
+		"""Who may connect besides this computer: local only, the exceptions (an unreadable one skipped); None:
+		anyone (local only off)."""
+		if not self.local_only:
+			return None
+		out = []
+		for text in self.exceptions:
+			try:
+				out.append(ipaddress.ip_network(text.strip(), strict=False))
+			except ValueError:
+				log.warning("exception %r is no IP address: skipped", text)
+		return out
+
+
+def parse_exceptions(text: str) -> list[str]:
+	"""The exceptions field (IPs or networks, separated by commas, semicolons or spaces) as a list; ValueError
+	names the first that is no IP address."""
+	out = []
+	for item in text.replace(",", " ").replace(";", " ").split():
+		try:
+			ipaddress.ip_network(item, strict=False)
+		except ValueError:
+			raise ValueError(f"{item} is no IP address") from None
+		if item not in out:
+			out.append(item)
+	return out
+
+
+def is_allowed(peer: str | None, allowed: list | None) -> bool:
+	"""Whether a client at ``peer`` may connect: anyone without ``allowed`` (None); else this computer and the
+	exceptions."""
+	if allowed is None:
+		return True
+	try:
+		ip = ipaddress.ip_address((peer or "").split("%")[0])
+	except ValueError:
+		return False
+	if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+		ip = ip.ipv4_mapped
+	return ip.is_loopback or any(ip in net for net in allowed)
 
 
 def path() -> Path:

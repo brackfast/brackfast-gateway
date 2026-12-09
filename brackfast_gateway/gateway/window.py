@@ -485,6 +485,7 @@ class GatewayWindow:
 			"stock_feed": s.stock_feed or self.launcher.config.stock_feed,
 			"port": s.port_for(env),
 			"local_only": s.local_only,
+			"exceptions": ", ".join(s.exceptions),
 			"quote_interval_ms": s.quote_interval_ms,
 			"bar_interval_ms": s.bar_interval_ms,
 			"check_updates": s.check_updates,
@@ -543,25 +544,7 @@ class GatewayWindow:
 		imgui.spacing()
 		imgui.begin_disabled(about_tab)
 		if look.button("Save", imgui.ImVec2(90, 0)):
-			f = self.form
-			s = settings_mod.GatewaySettings(stock_feed=f["stock_feed"], port=f["port"], local_only=f["local_only"],
-				quote_interval_ms=f["quote_interval_ms"], bar_interval_ms=f["bar_interval_ms"],
-				check_updates=f.get("check_updates", True), simulate=f["simulate"], sim_cash=f["sim_cash"],
-				bar_cache=f["bar_cache"], bar_cache_mb=f["bar_cache_mb"], data_source=f["data_source"],
-				sim_all_hours=f["sim_all_hours"], ib_host=f["ib_host"].strip() or "127.0.0.1", ib_port=f["ib_port"],
-				ib_client_id=f["ib_client_id"])
-			try:
-				settings_mod.save(self._environment(), s)
-				if self._needs_restart(s):
-					self.form_message = "Saved. The new settings apply after a restart."
-					log.info("settings saved to %s; they apply after a restart", settings_mod.path())
-					self._ask("Restart the gateway now?", "The new settings apply after a restart.\n"
-						"Connected clients lose their connection meanwhile.", self._restart)
-				else:
-					self.form_message = "Saved."
-					log.info("settings saved to %s", settings_mod.path())
-			except OSError as exc:
-				self.form_message = f"Not saved: {exc}"
+			self._save_settings()
 		imgui.end_disabled()
 		imgui.same_line()
 		closing = look.button("Close", imgui.ImVec2(90, 0)) or imgui.is_key_pressed(imgui.Key.escape) or _clicked_outside()
@@ -569,6 +552,34 @@ class GatewayWindow:
 			imgui.close_current_popup()                 # as Close: unsaved changes stay unsaved
 		self._confirm_popup()                          # its questions (restart, reset) on top of it
 		imgui.end_popup()
+
+	def _save_settings(self) -> None:
+		"""Save: the dialog's fields into the settings file; a restart offered when the running gateway's differ."""
+		f = self.form
+		try:
+			exceptions = settings_mod.parse_exceptions(f["exceptions"])
+		except ValueError as exc:
+			self.form_message = f"Not saved: exceptions: {exc}."
+			return
+		s = settings_mod.GatewaySettings(stock_feed=f["stock_feed"], port=f["port"], local_only=f["local_only"],
+			exceptions=exceptions,
+			quote_interval_ms=f["quote_interval_ms"], bar_interval_ms=f["bar_interval_ms"],
+			check_updates=f.get("check_updates", True), simulate=f["simulate"], sim_cash=f["sim_cash"],
+			bar_cache=f["bar_cache"], bar_cache_mb=f["bar_cache_mb"], data_source=f["data_source"],
+			sim_all_hours=f["sim_all_hours"], ib_host=f["ib_host"].strip() or "127.0.0.1", ib_port=f["ib_port"],
+			ib_client_id=f["ib_client_id"])
+		try:
+			settings_mod.save(self._environment(), s)
+			if self._needs_restart(s):
+				self.form_message = "Saved. The new settings apply after a restart."
+				log.info("settings saved to %s; they apply after a restart", settings_mod.path())
+				self._ask("Restart the gateway now?", "The new settings apply after a restart.\n"
+					"Connected clients lose their connection meanwhile.", self._restart)
+			else:
+				self.form_message = "Saved."
+				log.info("settings saved to %s", settings_mod.path())
+		except OSError as exc:
+			self.form_message = f"Not saved: {exc}"
 
 	def _needs_restart(self, saved: settings_mod.GatewaySettings) -> bool:
 		"""Settings saved while the gateway runs: whether they differ from those it started with (Check for updates
@@ -625,7 +636,7 @@ class GatewayWindow:
 		f = self.form
 		self._settings_header()
 		label, label_w, field_w = self._labels("Broker", "Data feed", "IB host", "IB port", "Client ID", "Socket Port",
-			"Quotes", "Forming bar", "At most")
+			"Exceptions", "Quotes", "Forming bar", "At most")
 		label("Broker")
 		sources = list(settings_mod.SOURCES)
 		changed, i = imgui.combo("##data_source", sources.index(f["data_source"]), list(settings_mod.SOURCES.values()))
@@ -659,6 +670,14 @@ class GatewayWindow:
 		if changed:
 			f["port"] = max(1, min(port, 65535))
 		_, f["local_only"] = imgui.checkbox("Allow local connections only", f["local_only"])
+		imgui.begin_disabled(not f["local_only"])       # without local only every computer is accepted anyway
+		label("Exceptions")
+		_, f["exceptions"] = imgui.input_text_with_hint("##exceptions", "e.g. 192.168.1.20, 192.168.1.21",
+			f["exceptions"])
+		imgui.end_disabled()
+		if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+			imgui.set_tooltip("Other computers accepted although local connections only: their IP addresses,\n"
+				"separated by commas (a whole network as 192.168.1.0/24). Each of them can trade the account.")
 		if not f["local_only"]:
 			imgui.text_colored(RED, "Any computer that reaches this port can trade the account.")
 		imgui.spacing()

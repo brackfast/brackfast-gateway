@@ -120,7 +120,9 @@ The protocol (msgpack over a websocket) is described in [PROTOCOL.md](PROTOCOL.m
 
 The window's settings (the gear) hold the data feed, the socket port and "Allow local connections
 only" (on by default: 127.0.0.1). They are saved per environment in `%APPDATA%\brackfastgw\settings.json`
-and apply after a restart. `--port` and `--host` override them.
+and apply after a restart. `--port` and `--host` override them. Under local-only, "Exceptions" lists IP
+addresses (or networks, `192.168.1.0/24`) of other computers that are accepted too: the gateway then listens on
+0.0.0.0 and answers any other address with 403 (`--host` given: no exceptions).
 
 Without local-only, any computer that reaches the port can trade the account: use it only in a
 network you trust.

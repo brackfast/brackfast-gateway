@@ -108,3 +108,24 @@ def test_a_removed_data_source_becomes_alpaca(tmp_path):
 	file.write_bytes(msgspec.json.encode({"paper": {"data_source": "yahoo", "port": 4555}}))
 	s = settings.load("paper", file)
 	assert (s.data_source, s.port) == ("alpaca", 4555)
+
+
+def test_local_only_exceptions(tmp_path):
+	"""Local only with exceptions: the gateway listens on every interface and accepts this computer and the
+	exceptions only; without local only anyone; an exception that is no IP address is not saved."""
+	from brackfast_gateway.gateway import settings
+	assert settings.parse_exceptions("192.168.1.20, 10.0.0.0/8;192.168.1.20  fe80::1") == [
+		"192.168.1.20", "10.0.0.0/8", "fe80::1"]
+	with pytest.raises(ValueError, match="nope is no IP address"):
+		settings.parse_exceptions("192.168.1.20, nope")
+	file = tmp_path / "settings.json"
+	settings.save("paper", settings.GatewaySettings(exceptions=["192.168.1.20", "10.1.0.0/16"]), file)
+	s = settings.load("paper", file)
+	allowed = s.allowed()
+	assert s.host == "0.0.0.0" and len(allowed) == 2
+	for peer, ok in [("127.0.0.1", True), ("::1", True), ("192.168.1.20", True), ("10.1.2.3", True),
+			("::ffff:192.168.1.20", True), ("192.168.1.21", False), ("10.2.0.1", False), (None, False), ("?", False)]:
+		assert settings.is_allowed(peer, allowed) is ok, peer
+	assert settings.GatewaySettings().host == "127.0.0.1" and settings.GatewaySettings().allowed() == []
+	off = settings.GatewaySettings(local_only=False, exceptions=["192.168.1.20"])
+	assert off.host == "0.0.0.0" and off.allowed() is None and settings.is_allowed("8.8.8.8", None)

@@ -332,3 +332,18 @@ async def test_extended_hours_checked_by_the_broker_and_shown_on_the_order(gatew
 	await conn.send(SubmitOrder(id="e3", symbol="AAPL", side="buy", qty=1, type="limit", limit_price=90, tif="gtc",
 		extended_hours=True))
 	assert (await conn.wait(lambda m: isinstance(m, Reply) and m.id == "e3")).ok
+
+
+async def test_a_computer_not_among_the_exceptions_is_refused(gateway):
+	"""Local only with exceptions: another computer gets 403 before the websocket; this computer connects."""
+	from unittest import mock
+	from aiohttp.test_utils import make_mocked_request
+	import ipaddress
+	core, alpaca, connect = gateway
+	core.allowed = [ipaddress.ip_network("192.168.1.20")]
+	transport = mock.Mock()
+	transport.get_extra_info.side_effect = lambda name, default=None: ("192.168.1.21", 50000) if name == "peername" else default
+	response = await core._handle_ws(make_mocked_request("GET", "/", transport=transport))
+	assert response.status == 403 and not core.clients
+	conn = await connect()                                       # 127.0.0.1: always
+	assert (await conn.wait(lambda m: isinstance(m, Welcome))).account == "PA123"

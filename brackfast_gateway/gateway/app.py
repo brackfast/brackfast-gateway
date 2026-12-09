@@ -258,15 +258,18 @@ def make_core(config: AlpacaConfig, host: str | None, port: int | None, simulate
 	settings = settings_mod.load(config.environment)
 	if data_source(config.environment, source) == "ibkr":
 		return make_ib_core(config, settings, host, port, ib=ib, client_id=client_id)
-	host = host or settings.host
-	port = port or settings.port_for(config.environment)
 	intervals = dict(quote_interval=max(10, settings.quote_interval_ms) / 1000,
 		bar_interval=max(10, settings.bar_interval_ms) / 1000)
 	# always there, for the window's Bar Cache tab (sizes, Clear); the setting decides whether history uses it
 	cache = BarCache(settings_mod.bar_cache_folder(), max_mb=max(10, settings.bar_cache_mb), enabled=settings.bar_cache)
 	for gone in REMOVED_SOURCES:                # their files would stay in the Bar Cache tab for good
 		cache.remove(gone)
-	if host not in ("127.0.0.1", "localhost", "::1"):
+	allowed = settings.allowed() if host is None else None     # --host: as given, no exceptions
+	host = host or settings.host
+	port = port or settings.port_for(config.environment)
+	if allowed:
+		log.info("listening on %s: this computer and %s only", host, ", ".join(settings.exceptions))
+	elif host not in ("127.0.0.1", "localhost", "::1"):
 		log.warning("listening on %s: every computer that reaches port %d can trade this account", host, port)
 	if config.credentials is not None:
 		redact.credentials(config.credentials.key_id, config.credentials.secret_key)
@@ -281,7 +284,7 @@ def make_core(config: AlpacaConfig, host: str | None, port: int | None, simulate
 		__version__, config.environment, feed, host, port, settings.quote_interval_ms, settings.bar_interval_ms)
 	sectors = Sectors(settings_mod.sectors_file())     # the assets' sectors from SEC EDGAR, kept beside the settings
 	return GatewayCore(Alpaca(config, stock_feed=feed), host=host, port=port, simulation=simulation, bar_cache=cache,
-		sectors=sectors, **intervals)
+		sectors=sectors, allowed=allowed, **intervals)
 
 
 def make_ib_core(config: AlpacaConfig, settings: settings_mod.GatewaySettings, host: str | None, port: int | None, *,
@@ -291,15 +294,18 @@ def make_ib_core(config: AlpacaConfig, settings: settings_mod.GatewaySettings, h
 	other kind. History kept in the bar cache's file "ib"; the earnings reports from SEC EDGAR as with Alpaca."""
 	from . import ib as ib_mod
 	log = logging.getLogger("brackfast_gateway")
-	host = host or settings.host
-	port = port or settings.port_for(config.environment)
 	ib_host, ib_port = parse_ib(ib) if ib else (settings.ib_host.strip() or "127.0.0.1", settings.ib_port)
 	cid = settings.ib_client_id if client_id is None else client_id
 	cache = BarCache(settings_mod.bar_cache_folder(), max_mb=max(10, settings.bar_cache_mb), enabled=settings.bar_cache,
 		clock=ib_mod.cache_clock, log=logging.getLogger("brackfast_gateway.barcache"))
 	for gone in REMOVED_SOURCES:
 		cache.remove(gone)
-	if host not in ("127.0.0.1", "localhost", "::1"):
+	allowed = settings.allowed() if host is None else None     # --host: as given, no exceptions
+	host = host or settings.host
+	port = port or settings.port_for(config.environment)
+	if allowed:
+		log.info("listening on %s: this computer and %s only", host, ", ".join(settings.exceptions))
+	elif host not in ("127.0.0.1", "localhost", "::1"):
 		log.warning("listening on %s: every computer that reaches port %d can trade this account", host, port)
 	log.info("bar cache %s: %s", "on" if cache.enabled else "off", cache.file(ib_mod.CACHE_SOURCE))
 	log.info("brackfastgw %s, Interactive Brokers (%s) at %s:%d as client id %d, ws://%s:%d/, quotes every %d ms",
@@ -307,7 +313,8 @@ def make_ib_core(config: AlpacaConfig, settings: settings_mod.GatewaySettings, h
 	source = ib_mod.IBSource(ib_host, ib_port, cid, environment=config.environment)
 	market = ib_mod.IBMarket(source, quote_interval=max(10, settings.quote_interval_ms) / 1000, cache=cache,
 		sectors=Sectors(settings_mod.sectors_file()))
-	return GatewayCore(market=market, broker=ib_mod.IBBroker(source), host=host, port=port, bar_cache=cache)
+	return GatewayCore(market=market, broker=ib_mod.IBBroker(source), host=host, port=port, bar_cache=cache,
+		allowed=allowed)
 
 
 def main(argv: list[str] | None = None) -> int:

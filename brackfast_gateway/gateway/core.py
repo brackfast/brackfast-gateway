@@ -26,6 +26,7 @@ from ..protocol import (
 	extended_hours_problem,
 )
 from ..search import AssetSearch
+from . import settings as settings_mod
 from .barcache import BarCache
 from .broker import AlpacaBroker, Broker
 from .market import MarketRelay
@@ -118,12 +119,13 @@ class GatewayCore:
 	def __init__(self, alpaca: Alpaca | None = None, *, host: str = "127.0.0.1", port: int = 4102,
 			refresh: float = 5.0, order_poll: float = 1.0, quote_interval: float = 0.1, bar_interval: float = 0.25,
 			simulation: Simulation | None = None, bar_cache: BarCache | None = None, market: Any = None,
-			sectors: Any = None, broker: Any = None, log: logging.Logger | None = None) -> None:
+			sectors: Any = None, broker: Any = None, log: logging.Logger | None = None, allowed: list | None = None) -> None:
 		"""``alpaca``: the account and the market data at Alpaca. ``market`` instead: another data source (an object
 		with ``MarketRelay``'s methods: a market data source of its own); without ``broker`` it has no account, so the
 		account is simulated. ``broker`` with ``market``: a broker of its own (``broker.Broker``, as ib.IBBroker with
 		ib.IBMarket); the core sets its callbacks (on_order, on_fill, on_state, and on_event / on_account where it has
-		them)."""
+		them). ``allowed``: who may connect besides this computer (settings.allowed: local only with exceptions);
+		None: anyone who reaches the port."""
 		if (alpaca is None) == (market is None):
 			raise ValueError("either alpaca or market")
 		if broker is not None and (market is None or simulation is not None):
@@ -131,6 +133,7 @@ class GatewayCore:
 		self.alpaca = alpaca
 		self.host = host
 		self.port = port
+		self.allowed = allowed
 		self.refresh = refresh
 		self.order_poll = order_poll
 		self.log = log or logging.getLogger("brackfast_gateway.gateway")
@@ -350,10 +353,13 @@ class GatewayCore:
 
 	# -- clients --------------------------------------------------------------------
 
-	async def _handle_ws(self, request: web.Request) -> web.WebSocketResponse:
+	async def _handle_ws(self, request: web.Request) -> web.StreamResponse:
+		peer = request.remote or "?"
+		if not settings_mod.is_allowed(request.remote, self.allowed):
+			self.log.warning("connection from %s refused: not this computer and not among the exceptions", peer)
+			return web.Response(status=403, text="not allowed: local connections only")
 		ws = web.WebSocketResponse(heartbeat=20.0, max_msg_size=1024 * 1024)
 		await ws.prepare(request)
-		peer = request.remote or "?"
 		try:
 			first = await ws.receive(timeout=HELLO_TIMEOUT)
 			hello = decode_client(first.data) if first.type == aiohttp.WSMsgType.BINARY else None
