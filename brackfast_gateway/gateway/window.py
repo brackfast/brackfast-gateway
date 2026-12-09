@@ -1128,8 +1128,8 @@ class GatewayWindow:
 		if opened:
 			imgui.table_setup_column("Source", imgui.TableColumnFlags_.width_fixed, imgui.get_font_size() * 7)
 			imgui.table_setup_column("Kept", imgui.TableColumnFlags_.width_stretch)
-			imgui.table_setup_column("Size", imgui.TableColumnFlags_.width_fixed, imgui.get_font_size() * 6)
-			imgui.table_setup_column("", imgui.TableColumnFlags_.width_fixed, imgui.get_font_size() * 4)
+			imgui.table_setup_column("Size", imgui.TableColumnFlags_.width_fixed, imgui.get_font_size() * 4.5)
+			imgui.table_setup_column("", imgui.TableColumnFlags_.width_fixed, imgui.get_font_size() * 3)
 			imgui.table_headers_row()
 
 			def row(source: str, kept: str, size: str, tip: str = "") -> None:
@@ -1157,24 +1157,20 @@ class GatewayWindow:
 				row("Bars", "No bars are kept on disk yet.", "")
 			if snap.sec is not None:
 				companies, reports, size, _busy, file, (read, _total, results), texts = snap.sec
-				kept = (f"{companies:,} companies' sectors, {reports:,} earnings reports, {results:,} of them results"
-					if companies else "Nothing read yet")
+				kept = (f"{companies:,} sectors, {reports:,} reports ({results:,} results)" if companies
+					else "Nothing read yet")
 				if companies and read < reports:
-					kept += f"; their texts {texts}"
-				row("SEC EDGAR", kept, f"{size / 1e6:,.1f} MB", "Each company's industry (SIC code) and its earnings "
-					"reports (8-K item 2.02) of the last ten years; renewed in the background. Each report's text is "
-					"read to send only results (not Tesla's deliveries, slides, a trust's distribution ...): the "
-					"percentage says how far; one not read yet is sent as before"
-					f"\n{file}")
+					kept += f", texts {texts}"
+				row("SEC EDGAR", kept, f"{size / 1e6:,.1f} MB", "Sectors and earnings reports, last ten years.\n"
+					f"Results: reports whose text was read as one.\n{file}")
 				if look.button("Clear##sec"):
 					self._ask("Clear what was read from SEC EDGAR?", "The companies' sectors and earnings reports are "
 						"forgotten and read again in the background (some 20 minutes; meanwhile they are missing).",
 						lambda: core.call(core.clear_sec))
 			if snap.directory is not None:
 				count, known, when = snap.directory
-				row("Nasdaq Trader", f"{known:,} of {count:,} assets' kinds (stock, ETF ...), read "
-					f"{_ny(when, '%m-%d %H:%M')}", "in memory", "Nasdaq Trader's symbol directory, read with the assets "
-					"(again after 12 hours); a symbol it does not list: its kind from the name")
+				row("Nasdaq Trader", f"{known:,} of {count:,} kinds, {_ny(when, '%m-%d %H:%M')}", "in memory",
+					"Kinds of the assets (stock, ETF ...), read every 12 hours.")
 			imgui.end_table()
 		if not snap.bar_caches:
 			return
