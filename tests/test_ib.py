@@ -129,6 +129,29 @@ async def test_submit_keeps_the_sending_client_and_cancels_an_oco_with_its_partn
 	assert b.orders["b1.tp"].limit_price == 655.0
 
 
+async def test_a_partly_filled_entry_cancelled_keeps_its_exits_for_the_shares_bought():
+	"""IB sizes a bracket's exits to its entry's filled quantity and keeps them when the entry's rest is cancelled
+	(paper test 2026-12-09, IB-PARTIAL-BRACKETS.md): the gateway publishes each new quantity and cancels the entry
+	alone."""
+	b, ibkr, sent, fills = broker()
+	entry = order("b1", limit_price=600.0, qty=30.0)
+	tp = order("b1.tp", role="take_profit", side="sell", limit_price=650.0, qty=30.0)
+	sl = order("b1.sl", "stop", role="stop_loss", side="sell", stop_price=580.0, qty=30.0)
+	assert await b.submit_bracket(entry, tp, sl, None) is None
+	e_id, tp_id, sl_id = (b._ib_id(i) for i in ("b1", "b1.tp", "b1.sl"))
+	ibkr.orders.report("partial_fill", ibkr.trading.set(e_id, status="partially_filled", filled_qty=Decimal(10),
+		filled_avg_price=Decimal(600)), execution_id="e1", price=Decimal(600), qty=Decimal(10))
+	for leg, status in ((tp_id, "new"), (sl_id, "held")):
+		ibkr.orders.report("replaced", ibkr.trading.set(leg, qty=Decimal(10), status=status))
+	assert (b.orders["b1"].filled_qty, b.orders["b1.tp"].qty, b.orders["b1.sl"].qty) == (10, 10, 10)
+	assert [f.qty for f in fills] == [10]
+	ibkr.trading.calls.clear()
+	assert await b.cancel(b.orders["b1"]) is None
+	assert ibkr.trading.calls == [f"cancel {e_id}"]                          # the entry alone
+	assert b.orders["b1"].status == "canceled" and b.orders["b1"].filled_qty == 10
+	assert [(b.orders[i].status, b.orders[i].qty) for i in ("b1.tp", "b1.sl")] == [("open", 10), ("held", 10)]
+
+
 async def test_flatten_cancels_first_then_closes_every_position():
 	b, ibkr, sent, fills = broker()
 	b._publish(ibkr.trading.orders.setdefault("960", ib_order("960", "f1", limit_price=Decimal("600"))))
