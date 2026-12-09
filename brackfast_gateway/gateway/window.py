@@ -273,7 +273,7 @@ class GatewayWindow:
 		self.login_env = launcher.config.environment            # the Paper / Live switch
 		self.knob = 1.0 if self.login_env == "live" else 0.0   # its animated position
 		self.center = imgui.ImVec2(450, 370)                   # of the gateway window: popups open there
-		self.confirm: tuple[str, str, object] | None = None    # (title, text, action)
+		self.confirm: tuple[str, str, list] | None = None    # (title, text, [(button, action)]): _ask
 		self.form: dict[str, str] = {}                          # the settings dialog's fields
 		self.form_message = ""
 		self.settings_requested = False
@@ -944,25 +944,29 @@ class GatewayWindow:
 		imgui.text_colored(LIVE_TEXT if live else TITLE_TEXT, "Live")
 		return live
 
-	def _ask(self, title: str, text: str, action) -> None:
-		self.confirm = (title, text, action)          # _confirm_popup opens it (in the body's id scope)
+	def _ask(self, title: str, text: str, action, choices: list | None = None) -> None:
+		"""A question with OK and Cancel; ``choices`` instead of OK: [(button, action)], each its own button."""
+		self.confirm = (title, text, choices or [("OK", action)])    # _confirm_popup opens it (in the body's id scope)
 
 	def _confirm_popup(self) -> None:
 		if self.confirm is not None and not imgui.is_popup_open("###confirm"):
 			imgui.open_popup("###confirm")
 		self._center_next()
-		title, text, action = self.confirm or ("", "", None)
+		title, text, choices = self.confirm or ("", "", [])
 		if _begin_dialog(f"{title}###confirm", imgui.WindowFlags_.always_auto_resize):    # the question as its title
 			imgui.text_colored(GREY, text)
-			buttons = 2 * 90 + imgui.get_style().item_spacing.x     # OK and Cancel, centered
+			labels = [label for label, _action in choices] + ["Cancel"]     # the buttons as wide as the widest, centered
+			width = max(90.0, *(imgui.calc_text_size(t).x + 2 * imgui.get_style().frame_padding.x for t in labels))
+			buttons = len(labels) * width + (len(labels) - 1) * imgui.get_style().item_spacing.x
 			imgui.set_cursor_pos_x(imgui.get_cursor_pos_x() + max(0.0, (imgui.get_content_region_avail().x - buttons) / 2))
-			if look.button("OK", (90, 0)):
-				if action is not None:
-					action()
-				self.confirm = None
-				imgui.close_current_popup()
-			imgui.same_line()
-			if look.button("Cancel", (90, 0)) or imgui.is_key_pressed(imgui.Key.escape) or _clicked_outside():
+			for label, action in choices:
+				if look.button(label, (width, 0)):
+					if action is not None:
+						action()
+					self.confirm = None
+					imgui.close_current_popup()
+				imgui.same_line()
+			if look.button("Cancel", (width, 0)) or imgui.is_key_pressed(imgui.Key.escape) or _clicked_outside():
 				self.confirm = None
 				imgui.close_current_popup()
 			imgui.end_popup()
@@ -1117,7 +1121,7 @@ class GatewayWindow:
 	def _cache(self, snap: Snapshot) -> None:
 		"""What the gateway keeps (asked for 2026-12-04; the Bar Cache tab before): a row per source, what of it is kept,
 		its size, Clear: the bars per data source (on disk), SEC EDGAR's sectors and earnings reports (on disk), the
-		assets' kinds from Nasdaq Trader (in memory). Under them Clear All Bars and the total."""
+		assets' kinds from Nasdaq Trader (in memory). Last the total on disk and Clear All (the bars and SEC EDGAR's)."""
 		core = self.launcher.core
 		if not snap.bar_cache_on:
 			imgui.text_colored(YELLOW, "Keeping bars is off (Settings): history comes from the data source each time.")
@@ -1125,11 +1129,12 @@ class GatewayWindow:
 		imgui.push_style_var(imgui.StyleVar_.cell_padding, imgui.ImVec2(pad.x + 6, pad.y + 2))
 		opened = imgui.begin_table("caches", 4, imgui.TableFlags_.borders_inner_h | imgui.TableFlags_.pad_outer_x)
 		imgui.pop_style_var()
+		clear_w = imgui.ImVec2(imgui.get_font_size() * 4.5, 0)    # every Clear button as wide as Clear All: aligned
 		if opened:
 			imgui.table_setup_column("Source", imgui.TableColumnFlags_.width_fixed, imgui.get_font_size() * 7)
 			imgui.table_setup_column("Kept", imgui.TableColumnFlags_.width_stretch)
 			imgui.table_setup_column("Size", imgui.TableColumnFlags_.width_fixed, imgui.get_font_size() * 4.5)
-			imgui.table_setup_column("", imgui.TableColumnFlags_.width_fixed, imgui.get_font_size() * 3)
+			imgui.table_setup_column("", imgui.TableColumnFlags_.width_fixed, clear_w.x)
 			imgui.table_headers_row()
 
 			def row(source: str, kept: str, size: str, tip: str = "") -> None:
@@ -1150,7 +1155,7 @@ class GatewayWindow:
 			for source, size, in_use in snap.bar_caches:
 				row(source, "Historical bars" + (" (this gateway's)" if in_use else ""), f"{size / 1e6:,.1f} MB",
 					snap.bar_cache_folder)
-				if look.button(f"Clear##{source}"):
+				if look.button(f"Clear##{source}", clear_w):
 					self._ask(f"Clear the bars kept of {source}?", "Its bars are removed from the disk; charts ask the "
 						"data source for their history again.", lambda s=source: core.call(core.clear_bar_cache, s))
 			if not snap.bar_caches:
@@ -1163,7 +1168,7 @@ class GatewayWindow:
 					kept += f", texts {texts}"
 				row("SEC EDGAR", kept, f"{size / 1e6:,.1f} MB", "Sectors and earnings reports, last ten years.\n"
 					f"Results: reports whose text was read as one.\n{file}")
-				if look.button("Clear##sec"):
+				if look.button("Clear##sec", clear_w):
 					self._ask("Clear what was read from SEC EDGAR?", "The companies' sectors and earnings reports are "
 						"forgotten and read again in the background (some 20 minutes; meanwhile they are missing).",
 						lambda: core.call(core.clear_sec))
@@ -1171,18 +1176,26 @@ class GatewayWindow:
 				count, known, when = snap.directory
 				row("Nasdaq Trader", f"{known:,} of {count:,} kinds, {_ny(when, '%m-%d %H:%M')}", "in memory",
 					"Kinds of the assets (stock, ETF ...), read every 12 hours.")
+			# the total and Clear All (all on disk: the bars and SEC EDGAR's) under the sizes and the Clear buttons
+			sec = snap.sec is not None and snap.sec[0] > 0
+			if snap.bar_caches or sec:
+				total = sum(size for _s, size, _u in snap.bar_caches) + (snap.sec[2] if snap.sec is not None else 0)
+				imgui.table_next_row()
+				imgui.table_next_column()
+				imgui.table_next_column()
+				imgui.table_next_column()
+				imgui.align_text_to_frame_padding()
+				imgui.text(f"{total / 1e6:,.1f} MB")
+				if imgui.is_item_hovered():          # the folder is too long for the window
+					imgui.set_tooltip(snap.bar_cache_folder)
+				imgui.table_next_column()
+				if look.button("Clear All", clear_w):
+					self._ask("Clear what is kept on disk?", "All: the bars of every data source, and SEC EDGAR's "
+						"sectors and earnings reports\n(read again in the background, some 20 minutes). Bars Only: SEC "
+						"EDGAR's stay.", None, [
+						("Clear All", lambda: (core.call(core.clear_bar_cache), core.call(core.clear_sec))),
+						("Bars Only", lambda: core.call(core.clear_bar_cache))])
 			imgui.end_table()
-		if not snap.bar_caches:
-			return
-		imgui.spacing()
-		if look.button("Clear All Bars"):
-			self._ask("Clear all bars kept?", "The bars of every data source are removed from the disk.",
-				lambda: core.call(core.clear_bar_cache))
-		imgui.same_line()
-		total = sum(size for _s, size, _u in snap.bar_caches) + (snap.sec[2] if snap.sec is not None else 0)
-		imgui.text_colored(GREY, f"{total / 1e6:,.1f} MB on disk")
-		if imgui.is_item_hovered():                  # the folder is too long for the window
-			imgui.set_tooltip(snap.bar_cache_folder)
 
 	def _log(self, snap: Snapshot) -> None:
 		imgui.begin_child("log")
