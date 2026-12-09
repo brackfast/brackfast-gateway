@@ -80,7 +80,7 @@ The report (`paper-reports/<time>-ib-partial-brackets.md`, not in the repository
    - There must be no position in that symbol yet: the test stops otherwise, because it sells what it bought.
 4. If a case reports "no partial fill", run it again with a bigger `--qty` or a less liquid symbol.
 
-## Results (IB Gateway paper, 2026-12-09, after hours, UPST, 3,000 shares at the ask)
+## Results (IB Gateway paper, 2026-12-09, 11:30 - 11:35 New York (regular hours), UPST, 3,000 shares at the ask)
 
 The reports are `paper-reports/20261209-1731*-ib-partial-brackets.md` and `...-1732*`, `...-1735*`.
 
@@ -109,7 +109,7 @@ The reports are `paper-reports/20261209-1731*-ib-partial-brackets.md` and `...-1
 
 Caveats:
 
-- These are IB's paper account and its simulated fills, outside regular hours. A live account is not part of
+- These are IB's paper account and its simulated fills. A live account is not part of
   this test.
 - The reports' "undone: position 100" in the third run was IB's position report arriving late. The account was
   flat afterwards.
