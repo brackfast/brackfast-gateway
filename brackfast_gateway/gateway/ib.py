@@ -23,7 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable
@@ -41,7 +41,7 @@ from ..ibkrio.models import (
 from ..ibkrio.models.stream import Error as IBStreamError
 from . import kinds, redact
 from .ib_screener import (
-	DAY_BARS, DAYS_AT_ONCE, SCAN_SYMBOL, SCANS_AT_ONCE, SNAPSHOTS_MAX, DayNumbers, LinePool, SmallFirst, day_numbers, part_of_day, scan_request,
+	DAY_BARS, DAYS_AT_ONCE, SCAN_SYMBOL, SCANS_AT_ONCE, SNAPSHOTS_MAX, DayNumbers, LinePool, SmallFirst, day_numbers, part_of_day, premarket_day, premarket_from_bars, premarket_span, scan_request,
 )
 
 log = logging.getLogger("brackfast_gateway.ib")
@@ -482,6 +482,7 @@ class IBMarket:
 		self._sectored: tuple[int, list[AssetData], list[AssetData]] | None = None   # (sectors' version, list, with them)
 		self._lines = LinePool(lambda symbol: self.ibkr.data.open_day_line(symbol))
 		self._days: dict[str, tuple[tuple, DayNumbers]] = {}    # symbol -> (part_of_day, its numbers from daily bars)
+		self._premarket: dict[str, tuple[date, float]] = {}    # symbol -> (the day, its pre-market volume from bars)
 		self._days_gate = SmallFirst(DAYS_AT_ONCE)   # (a watchlist's symbols before a screen's hundreds)
 		self._scan_gate = asyncio.Semaphore(SCANS_AT_ONCE)
 		self.cache = cache                        # a BarCache with cache_clock (None: every request goes to IB)
@@ -749,8 +750,8 @@ class IBMarket:
 	async def get_snapshots(self, symbols: list[str]) -> tuple[list[SnapshotData], str]:
 		"""A watchlist's numbers of the day (SNAPSHOTS_MAX symbols at most: no whole market on IB, ib_screener.py),
 		from market data lines (``LinePool``: held while asked for), with the previous day's volume and outside the
-		session the last regular close from the daily bars (``day_numbers``); "delayed" when IB sent delayed numbers
-		(no subscription), else "realtime"."""
+		session the last regular close from the daily bars (``day_numbers``), and the pre-market volume
+		(``_premarket_volumes``); "delayed" when IB sent delayed numbers (no subscription), else "realtime"."""
 		from .market import snapshot_data
 		symbols = list(dict.fromkeys(s.upper() for s in symbols))
 		if len(symbols) > SNAPSHOTS_MAX:
@@ -760,6 +761,8 @@ class IBMarket:
 		snaps, days = await asyncio.gather(self._lines.get(symbols), self._day_numbers(symbols))
 		if not snaps and self._lines.error is not None:
 			raise self._lines.error
+		premarket = await self._premarket_volumes([s for s in symbols if s in snaps], days)
+		in_pre = part_of_day(self.clock())[1] == "pre"
 		out: list[SnapshotData] = []
 		for symbol in symbols:
 			snap = snaps.get(symbol)
@@ -768,6 +771,10 @@ class IBMarket:
 				continue
 			day = days.get(symbol) or DayNumbers()
 			data.prev_volume, data.close, data.close_time = day.prev_volume, day.close, day.close_time
+			if symbol in premarket:
+				data.premarket_volume = premarket[symbol]
+			elif in_pre and premarket_day(self.clock(), day.close_time) == part_of_day(self.clock())[0]:
+				data.premarket_volume = data.volume      # during the pre-market today's volume is all pre-market
 			out.append(data)
 		return out, "delayed" if any(s.delayed for s in snaps.values()) else "realtime"
 
@@ -798,6 +805,40 @@ class IBMarket:
 				missing.append(symbol)
 		if missing:
 			await asyncio.gather(*(one(s) for s in missing))
+		return out
+
+	async def _premarket_volumes(self, symbols: list[str], days: dict[str, DayNumbers]) -> dict[str, float]:
+		"""Each symbol's pre-market volume (``premarket_day``'s, 4:00 - 9:30 New York) from its 30 minute bars of all
+		hours, asked once per symbol and day; not during today's pre-market (the line's own volume is it then), nor
+		for a symbol whose bars fail."""
+		now = self.clock()
+		today, part = part_of_day(now)
+		out: dict[str, float] = {}
+		missing: list[tuple[str, date]] = []
+		for symbol in symbols:
+			day = premarket_day(now, (days.get(symbol) or DayNumbers()).close_time)
+			if day is None or (day == today and part == "pre"):
+				continue
+			kept = self._premarket.get(symbol)
+			if kept is not None and kept[0] == day:
+				out[symbol] = kept[1]
+			else:
+				missing.append((symbol, day))
+
+		async def one(symbol: str, day: date) -> None:
+			start, opens = premarket_span(day)
+			async with self._days_gate.of(len(missing)):
+				try:
+					rows = await self._rows(symbol, "30m", start, opens - timedelta(seconds=1), 11)
+				except Exception as exc:
+					log.info("pre-market bars %s: %s", symbol, exc)
+					return
+			volume = premarket_from_bars(rows, day)
+			self._premarket[symbol] = (day, volume)
+			out[symbol] = volume
+
+		if missing:
+			await asyncio.gather(*(one(s, d) for s, d in missing))
 		return out
 
 	async def scan(self, code: str, filters: dict[str, float], rows: int = 50) -> list[str]:

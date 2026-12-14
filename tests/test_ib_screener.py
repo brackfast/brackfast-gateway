@@ -2,7 +2,7 @@
 pool of market data lines (held while asked for, lines at a time, IB's 101), and the gateway answering GetAssets /
 GetSnapshots over its websocket with a fake IB behind it. No IB Gateway."""
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -204,7 +204,7 @@ async def test_assets_from_the_directory_and_snapshots_with_the_daily_bars():
 	assert delay == "realtime" and [d.symbol for d in found] == ["AAPL", "SPY"]   # GONE: IB does not know it
 	aapl = found[0]
 	assert (aapl.last, aapl.prev_close, aapl.volume, aapl.prev_volume, aapl.close) == (12.5, 11.0, 5000.0, 400.0, 11.0)
-	assert aapl.close_time == ny(4, 16) and aapl.premarket_volume == 0.0
+	assert aapl.close_time == ny(4, 16) and aapl.premarket_volume == 5000.0       # 8:00: today's volume is all pre-market
 	ibkr.data.snapshots["AAPL"] = snap(13.0, 11.0, 6000.0)
 	(again,), _ = await market.get_snapshots(["aapl"])                        # its line held: the new numbers
 	assert (again.last, again.prev_volume) == (13.0, 400.0)
@@ -276,3 +276,28 @@ async def test_the_gateway_answers_assets_and_snapshots_on_ib():
 	finally:
 		await session.close()
 		await core.stop()
+
+
+def test_the_day_whose_pre_market_volume_a_snapshot_carries():
+	from brackfast_gateway.gateway.ib_screener import premarket_day, premarket_from_bars
+	assert premarket_day(ny(7, 3, 59), ny(4, 16)) == date(2026, 12, 4)       # Monday before 4:00: Friday's
+	assert premarket_day(ny(7, 4), ny(4, 16)) == date(2026, 12, 7)
+	assert premarket_day(ny(7, 18), None) == date(2026, 12, 7)               # after hours: today's
+	assert premarket_day(ny(6, 12), ny(4, 16)) == date(2026, 12, 4)          # Sunday: Friday's
+	assert premarket_day(ny(6, 12), None) is None
+	bar = lambda h, m, v: SimpleNamespace(ts=ny(7, h, m), volume=v)
+	rows = [bar(3, 30, 1.0), bar(4, 0, 10.0), bar(9, 0, 20.0), bar(9, 30, 100.0), bar(16, 0, 1000.0)]
+	assert premarket_from_bars(rows, date(2026, 12, 7)) == 30.0               # 4:00 - 9:30 only
+
+
+async def test_after_the_open_the_pre_market_volume_comes_from_bars_once_a_day():
+	ibkr = FakeIBKR()
+	market = market_on(ibkr, ny(7, 11))
+	bar = lambda h, m, v: SimpleNamespace(timestamp=ny(7, h, m), open=1.0, high=1.0, low=1.0, close=1.0, volume=v)
+	ibkr.data.bars["SPY"] += [bar(3, 30, 1.0), bar(4, 0, 100.0), bar(8, 30, 2000.0), bar(9, 0, 30000.0), bar(9, 30, 9.0)]
+	(spy,), _ = await market.get_snapshots(["SPY"])
+	assert spy.premarket_volume == 32100.0 and spy.volume == 9000.0               # 4:00, 8:30, 9:00
+	ibkr.data.bars["SPY"].append(bar(9, 15, 5.0))                            # not asked again the same day
+	(spy,), _ = await market.get_snapshots(["SPY"])
+	assert spy.premarket_volume == 32100.0
+	await market.stop()

@@ -25,7 +25,11 @@ market-wide snapshot. ``LinePool.opened`` counts the lines opened (logged every 
 
 IB's own numbers (seen on IB Gateway paper before the open, 2026-12-07): the last trade (pre-market trades too), the
 previous session's close (the close tick), today's volume in shares (pre-market too); no open, high or low before
-the open (0.0: not known). No pre-market volume (0.0).
+the open (0.0: not known). No pre-market volume of its own, so (2026-12-14) ``SnapshotData.premarket_volume`` is made
+here: during the pre-market today's volume of the line itself (all of it is pre-market then, no request); else that
+pre-market's 30 minute bars of all hours, 4:00 - 9:30 New York, added up (``premarket_from_bars``): one request per
+symbol and day through the bar cache, kept for the day (``premarket_day``: today from 4:00 on a weekday, else the
+last session's day).
 """
 from __future__ import annotations
 
@@ -81,6 +85,7 @@ DAYS_AT_ONCE = 6                      # daily bars requests on their way at a ti
 DAY_BARS = 5                          # daily bars asked per symbol (a long weekend, a holiday)
 NEW_YORK = ZoneInfo("America/New_York")
 SESSION_OPEN, SESSION_END = dtime(9, 30), dtime(16, 0)
+PREMARKET_START = dtime(4, 0)         # New York: when the pre-market begins (as market.py's)
 
 
 class DayNumbers(NamedTuple):
@@ -123,6 +128,28 @@ def day_numbers(rows: list, now: datetime) -> DayNumbers:
 	if prev is not None:
 		return DayNumbers(volume, prev.close, _session_end(ny_day(prev.ts)))
 	return DayNumbers()
+
+
+def premarket_day(now: datetime, last_close: datetime | None) -> date | None:
+	"""The day whose pre-market volume a snapshot carries: today from 4:00 New York on a weekday (a holiday: none
+	traded, 0), else the day of the last session's close (``DayNumbers.close_time``; None: not known)."""
+	local = now.astimezone(NEW_YORK)
+	if local.weekday() < 5 and local.time() >= PREMARKET_START:
+		return local.date()
+	return ny_day(last_close) if last_close is not None else None
+
+
+def premarket_span(day: date) -> tuple[datetime, datetime]:
+	"""4:00 to 9:30 New York of ``day``, in UTC."""
+	return (datetime.combine(day, PREMARKET_START, NEW_YORK).astimezone(timezone.utc),
+		datetime.combine(day, SESSION_OPEN, NEW_YORK).astimezone(timezone.utc))
+
+
+def premarket_from_bars(rows: list, day: date) -> float:
+	"""The shares of ``day``'s pre-market from its intraday bars of all hours (``rows``: BarData, each at its start):
+	the bars starting from 4:00 to before 9:30 New York."""
+	start, opens = premarket_span(day)
+	return float(sum(b.volume for b in rows if start <= b.ts < opens))
 
 
 class SmallFirst:

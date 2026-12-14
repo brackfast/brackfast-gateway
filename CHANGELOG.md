@@ -6,6 +6,12 @@ What each version brings, for users. The build writes the section of the version
 
 ## Unreleased
 
+- **IB: pre-market volume in the snapshots**: with Interactive Brokers a watchlist's snapshots now carry the
+  pre-market volume (4:00 - 9:30 New York), as with Alpaca: during the pre-market today's volume, after the open the
+  sum of the pre-market's 30 minute bars (one request per symbol and day). Screens with a pre-market volume rule work
+  on IB. IB's bars count fewer shares than Alpaca's (seen on 14 December 2026: SPY 0.62M against 1.21M, TSLA 0.54M
+  against 2.35M): IB leaves some trades out of its volume.
+
 - **Exceptions to local connections only**: Settings, Gateway tab, under "Allow local connections only": the IP
   addresses of other computers that may connect too (separated by commas; a whole network as 192.168.1.0/24). Any
   other computer is refused. With exceptions the gateway listens on every network interface; `--host` ignores them.
