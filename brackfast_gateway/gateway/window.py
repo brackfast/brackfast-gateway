@@ -13,6 +13,7 @@ import signal
 import sys
 import threading
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -53,6 +54,20 @@ LOGO_GREEN = imgui.ImVec4(0x22 / 255, 0xAB / 255, 0x94 / 255, 1.0)
 
 log = logging.getLogger("brackfast_gateway.window")
 _glfw_lib: Any = None
+
+
+def shown_path(path: Path) -> str:
+	"""A file's full path to name in the window: under %APPDATA% (Windows: %APPDATA%\\brackfastgw\\config.cfg) or the
+	home folder as ~ (Linux, macOS: ~/.config/brackfastgw/config.cfg), else as it is."""
+	path = Path(path).resolve()
+	appdata = os.environ.get("APPDATA") if os.name == "nt" else None
+	for base, shown in ((appdata, "%APPDATA%"), (str(Path.home()), "~")):
+		if base:
+			try:
+				return os.path.join(shown, str(path.relative_to(Path(base).resolve())))
+			except ValueError:
+				pass
+	return str(path)
 
 
 def _ny(ts: datetime | None, fmt: str = "%H:%M:%S") -> str:
@@ -855,7 +870,7 @@ class GatewayWindow:
 		imgui.separator()
 		imgui.push_text_wrap_pos(width)
 		imgui.text_colored(GREY, "Note: credentials entered here are not stored. To skip this at start, put key_id "
-			f"and secret_key into {self.launcher.config.path.name} in the gateway's folder.")
+			f"and secret_key into {shown_path(self.launcher.config.path)}.")
 		imgui.pop_text_wrap_pos()
 		if imgui.is_item_hovered():
 			imgui.set_tooltip(str(self.launcher.config.path))

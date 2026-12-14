@@ -578,3 +578,25 @@ async def test_texts_not_read_asked_again_at_the_end(caplog):
 	big = Sectors(None, get=Sec().get, get_text=get_text, session=Session, clock=lambda: NOW, enabled=False)
 	big.reports = {1: [(f"2026-01-01", f"b-{k}", "results" if k else "") for k in range(1000)]}
 	assert "(99 %)" in big.texts_text()                  # (999 of 1,000: not rounded up to 100 %)
+
+
+def test_only_the_iex_feed_says_its_volumes_are_iex_only():
+	from fake_broker import FakeAlpaca
+
+	def relay(feed):
+		alpaca = FakeAlpaca()
+		alpaca.stock_feed = feed
+		return MarketRelay(alpaca, publish=lambda *a: None)
+	assert "iex_volume" in relay("iex").features and "iex_volume" in relay("").features      # "": iex, the default
+	assert "iex_volume" not in relay("sip").features and "iex_volume" not in relay("delayed_sip").features
+	assert "iex_volume" not in MarketRelay.features and "earnings" in relay("iex").features
+
+
+def test_the_log_in_dialog_names_the_account_files_full_path(monkeypatch, tmp_path):
+	import os
+	from pathlib import Path
+	from brackfast_gateway.gateway.window import shown_path
+	monkeypatch.setattr(os, "name", "nt")
+	monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+	assert shown_path(tmp_path / "Roaming" / "brackfastgw" / "config.cfg") == os.path.join("%APPDATA%", "brackfastgw", "config.cfg")
+	assert shown_path(Path.home() / ".config" / "brackfastgw" / "config.cfg").startswith("~")

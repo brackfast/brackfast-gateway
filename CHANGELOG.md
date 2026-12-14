@@ -6,6 +6,12 @@ What each version brings, for users. The build writes the section of the version
 
 ## Unreleased
 
+- **The free feed says so**: on Alpaca's `iex` feed (the free plan) the gateway's welcome carries the feature
+  `iex_volume`: its volumes are the IEX exchange's only, a few percent of the market's. Brackfast Charts lowers the
+  example screens' volume thresholds for it. `sip` and Interactive Brokers do not send it.
+- **Log in names the account file's full path**: "put key_id and secret_key into %APPDATA%\brackfastgw\config.cfg"
+  (Linux, macOS: ~/.config/brackfastgw/config.cfg) instead of "config.cfg in the gateway's folder".
+
 - **IB: pre-market volume in the snapshots**: with Interactive Brokers a watchlist's snapshots now carry the
   pre-market volume (4:00 - 9:30 New York), as with Alpaca: during the pre-market today's volume, after the open the
   sum of the pre-market's 30 minute bars (one request per symbol and day). Screens with a pre-market volume rule work

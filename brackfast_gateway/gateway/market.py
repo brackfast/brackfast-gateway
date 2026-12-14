@@ -150,6 +150,9 @@ class MarketRelay:
 		# the data source's name: the cache's file. Each feed has its own (their bars differ)
 		self.feed = getattr(alpaca, "stock_feed", "") or "iex"
 		self.source = f"alpaca-{self.feed}"
+		# Welcome.features; "iex_volume" (2026-12-14): the volumes are the IEX exchange's only (the free plan), a few
+		# percent of the market's, so a screener lowers its volume thresholds
+		self.features = MarketRelay.features + (("iex_volume",) if self.feed == "iex" else ())
 		self.on_state: Callable[[], None] = lambda: None     # the stream connected / disconnected (the gateway sets it)
 		self.publish = publish                    # (kind "bar" / "quote", symbol, message)
 		self.log = log or logging.getLogger("brackfast_gateway.market")

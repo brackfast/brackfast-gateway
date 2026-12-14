@@ -199,7 +199,8 @@ class Welcome(Message, tag="welcome"):
 	# what this gateway can answer beyond the first protocol 3 (older gateways send none; older clients ignore it):
 	# "assets" (GetAssets), "snapshots" (GetSnapshots with symbols), "market_snapshot" (GetSnapshots without),
 	# "symbol_search" (SearchSymbols), "news" (GetNews), "news_range" (GetNews.end), "bars_many" (GetBarsMany), "earnings" (GetEarnings),
-	# "scanner" (GetScan)
+	# "scanner" (GetScan), "iex_volume" (the volumes are one exchange's only, IEX: Alpaca's free plan, a few percent
+	# of the market's; a screener's volume thresholds should be lower)
 	features: list[str] = msgspec.field(default_factory=list)
 
 
