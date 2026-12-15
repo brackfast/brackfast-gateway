@@ -46,6 +46,20 @@ SNAPSHOT_WAIT = 3.0                  # s a snapshot's line is held at most
 SNAPSHOT_GRACE = 0.4                 # s it is held for the rest once the last, the close and the volume came
 
 
+def minute_end(end: datetime | None, span: timedelta, size: str) -> tuple[datetime | None, timedelta]:
+	"""An intraday request's end moved on to the next whole minute (the span longer by as much, so it still reaches
+	back as far), when that is not in the future. Measured 2026-12-15: IB answers requests of minute or hour bars that
+	end within a minute (9:29:59, 9:59:59) about one every 6 seconds, those ending on a whole minute at once (30
+	symbols' pre-market 30m bars: 48 s against 4 s). The bars after the asked end are dropped by the caller (``_bars``
+	keeps start <= ts <= end); seconds bars and daily and longer ones keep their end."""
+	if end is None or not ("min" in size or "hour" in size) or (end.second == 0 and end.microsecond == 0):
+		return end, span
+	up = end.replace(second=0, microsecond=0) + timedelta(minutes=1)
+	if up > datetime.now(timezone.utc):
+		return end, span
+	return up, span + (up - end)
+
+
 def bar_size(timeframe: str) -> tuple[str, str, int]:
 	"""Alpaca timeframe ("5Min", "1Hour", "1Day") -> (IB bar size, unit, amount)."""
 	m = _TF.match(timeframe.strip())
@@ -255,6 +269,7 @@ class MarketDataClient:
 	async def _history(self, contract, end: datetime | None, span: timedelta, size: str, what: str,
 			rth: bool) -> HistoricalData:
 		client = self._client
+		end, span = minute_end(end, span, size)
 
 		def send(req_id: int) -> None:
 			client.send(Out.REQ_HISTORICAL_DATA, req_id, *contract.wire(), False, format_datetime(end),
