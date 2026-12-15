@@ -73,8 +73,9 @@ def scan_request(code: str, filters: dict[str, float], rows: int) -> tuple[str, 
 SNAPSHOTS_MAX = 1000                  # symbols a snapshot request may ask on IB (more: refused); Charts' US Liquid has 700 (2026-12-15)
 HOLD = 50                             # market data lines kept open for snapshots (IB's default: 100 lines in all; the
                                       # charts' live quotes use others): a scan's 50 symbols
-AT_ONCE = 10                          # lines being opened at a time (beyond HOLD: closed once their numbers came)
-RATE = 12.0                           # lines opened a second at most (each a request; ibkrio paces to 45 messages)
+AT_ONCE = 15                          # lines being opened at a time (beyond HOLD: closed once their numbers came)
+RATE = 18.0                           # lines opened a second at most (an open and a cancel: 36 of the 45 messages a
+                                      # second ibkrio paces to; was 12 until 2026-12-15: five screens of 50 took 21 s)
 WAIT = 3.0                            # s a new line is waited for at most
 IDLE = 15 * 60.0                      # s: a held line not asked for this long is closed
 LINES_FULL = 101                      # IB: "Max number of tickers has been reached"
