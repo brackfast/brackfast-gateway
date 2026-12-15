@@ -21,6 +21,7 @@ Market data type "delayed": live where the account has a subscription, else 15 m
 from __future__ import annotations
 
 import asyncio
+import time
 import logging
 import re
 from datetime import date, datetime, timedelta, timezone
@@ -45,6 +46,7 @@ from .ib_screener import (
 )
 
 log = logging.getLogger("brackfast_gateway.ib")
+SNAPSHOTS_LOGGED = 20                            # a snapshot request of this many symbols or more: its times logged
 
 STATUS = {
 	"new": "open", "accepted": "open", "pending_new": "pending", "accepted_for_bidding": "open",
@@ -758,10 +760,25 @@ class IBMarket:
 			raise ValueError(f"IB: at most {SNAPSHOTS_MAX} symbols at once ({len(symbols)} asked); IB Gateway stops "
 				"answering after too many requests")
 		self._seen.update(symbols)                   # (their earnings reports wanted, as a chart's symbols')
-		snaps, days = await asyncio.gather(self._lines.get(symbols), self._day_numbers(symbols))
+		t0 = time.monotonic()
+		took: dict[str, float] = {}
+
+		async def timed(name: str, work: Any) -> Any:
+			out = await work
+			took[name] = time.monotonic() - t0
+			return out
+		days_missing = sum(1 for s in symbols if (self._days.get(s) or ("",))[0] != part_of_day(self.clock()))
+		snaps, days = await asyncio.gather(timed("lines", self._lines.get(symbols)),
+			timed("days", self._day_numbers(symbols)))
 		if not snaps and self._lines.error is not None:
 			raise self._lines.error
+		t1 = time.monotonic()
+		pm_before = len(self._premarket)
 		premarket = await self._premarket_volumes([s for s in symbols if s in snaps], days)
+		if len(symbols) >= SNAPSHOTS_LOGGED:         # where a screen's time goes (asked for 2026-12-15)
+			log.info("snapshots: %d symbols in %.1f s (lines %.1f s, daily bars %.1f s for %d, pre-market %.1f s for %d)",
+				len(symbols), time.monotonic() - t0, took.get("lines", 0.0), took.get("days", 0.0), days_missing,
+				time.monotonic() - t1, len(self._premarket) - pm_before)
 		in_pre = part_of_day(self.clock())[1] == "pre"
 		out: list[SnapshotData] = []
 		for symbol in symbols:
