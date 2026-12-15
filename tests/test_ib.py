@@ -503,3 +503,35 @@ async def test_the_gateway_on_ib(ib_gateway):
 	await conn.send(GetNews(request_id=8, symbols=["SPY"], limit=5))
 	news = await conn.wait(lambda m: isinstance(m, News) and m.request_id == 8)
 	assert [n.headline for n in news.items] == ["SPY up"] and not news.text
+
+
+async def test_the_days_executions_come_as_fills_to_each_client():
+	"""After a start (2026-12-15: the charts showed no markers for the day's trades): IB's executions of the day come
+	as fills, once each, to a client there and to one connecting later; older days' are not sent."""
+	from brackfast_gateway.ibkrio.models.ib import Execution
+	ibkr = FakeIBKR()
+	now = datetime.now(timezone.utc).replace(microsecond=0)
+	spy = Contract(con_id=1, symbol="QQQ", sec_type="STK", currency="USD")
+
+	def ex(exec_id, side, shares, price, at):
+		return Execution(req_id=1, contract=spy, exec_id=exec_id, time=at, account="DU123456", exchange="ISLAND",
+			side=side, shares=Decimal(shares), price=price, perm_id=555, client_id=31, order_id=7, liquidation=0,
+			cum_qty=Decimal(shares), avg_price=price, order_ref="")
+
+	async def executions():
+		return [ex("e1", "BOT", 40, 632.64, now - timedelta(minutes=30)), ex("e2", "SLD", 40, 633.65, now - timedelta(minutes=5)),
+			ex("e2", "SLD", 40, 633.65, now - timedelta(minutes=5))]           # (the same twice: once)
+	ibkr.trading.get_executions = executions
+	source = ib.IBSource(ibkr=ibkr)
+	core = GatewayCore(market=ib.IBMarket(source), broker=ib.IBBroker(source), port=free_port())
+	await core.start()
+	try:
+		async with aiohttp.ClientSession() as session:
+			conn = Conn(await session.ws_connect(f"ws://127.0.0.1:{core.port}/"))
+			await conn.send(Hello(protocol=PROTOCOL_VERSION, client="later"))
+			first = await conn.wait(lambda m: isinstance(m, Fill))
+			second = await conn.wait(lambda m: isinstance(m, Fill) and m is not first)
+			assert (first.side, first.qty, first.price, first.symbol) == ("buy", 40.0, 632.64, "QQQ")
+			assert (second.side, second.price) == ("sell", 633.65) and len(core.fills) == 2
+	finally:
+		await core.stop()

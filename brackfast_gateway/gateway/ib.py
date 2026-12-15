@@ -204,6 +204,7 @@ class IBBroker:
 		self.source = source
 		self.on_order, self.on_fill, self.on_state, self.on_event = on_order, on_fill, on_state, on_event
 		self.on_account: Callable[[], None] = lambda: None     # the account changed (the day P/L came): sent again
+		self.on_past_fills: Callable[[list[Fill]], None] = lambda fills: None   # the day's fills from before the start
 		self.orders: dict[str, Order] = {}
 		self._ib_ids: dict[str, str] = {}        # gateway id -> ibkrio order id (IB permanent id)
 		self._gw_ids: dict[str, str] = {}        # ibkrio order id -> gateway id
@@ -265,7 +266,8 @@ class IBBroker:
 			self.on_state()
 
 	async def _load(self) -> None:
-		"""The open orders (all clients' and TWS's), as after connecting again."""
+		"""The open orders (all clients' and TWS's), as after connecting again; then the day's executions as fills
+		(asked for 2026-12-15: after a start the charts showed no markers for the day's trades)."""
 		try:
 			for top in await self.ibkr.trading.get_orders(GetOrdersParams(status=QueryOrderStatus.OPEN, nested=True,
 					limit=500)):
@@ -273,6 +275,21 @@ class IBBroker:
 					self._publish(o)
 		except Exception as exc:
 			self.on_event("warning", f"IB orders: {exc}")
+		try:
+			fills = []
+			for ex in await self.ibkr.trading.get_executions():
+				if ex.exec_id in self._executions or ex.contract.sec_type not in ("STK", "CRYPTO"):
+					continue
+				self._executions.add(ex.exec_id)
+				ib_id = str(ex.perm_id) if ex.perm_id else f"{ex.client_id}.{ex.order_id}"
+				gid = self._gw_ids.get(ib_id, ib_id)
+				order = self.orders.get(gid)
+				fills.append(Fill(order_id=gid, symbol=symbol_of(ex.contract), side="buy" if ex.side == "BOT" else "sell",
+					qty=float(ex.shares), price=float(ex.price), ts=ex.time, role=order.role if order is not None else "simple"))
+			if fills:
+				self.on_past_fills(fills)
+		except Exception as exc:
+			log.info("IB executions: %s", exc)
 
 	async def _account_with_pnl(self) -> None:
 		"""The account again as soon as IB's day P/L has settled (its last_equity without IB's previous-day equity:

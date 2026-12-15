@@ -19,7 +19,7 @@ from .errors import IBKRError
 from .models.base import dec
 from .models.ib import (
 	AccountDownloadEnd, AccountSummaryEnd, AccountSummaryValue, CompletedOrder, CompletedOrdersEnd,
-	ContractDetails, IBOrder, OpenOrder, OpenOrderEnd, PnL, PortfolioValue, PositionEnd, PositionMsg,
+	ContractDetails, Execution, ExecutionEnd, IBOrder, OpenOrder, OpenOrderEnd, PnL, PortfolioValue, PositionEnd, PositionMsg,
 )
 from .models.trading import (
 	Account, Asset, CalendarDay, Clock, GetOrdersParams, MultiStatusResult, Order, OrderRequest, OrderType,
@@ -237,6 +237,17 @@ class TradingClient:
 		client = self._client
 		items = await client.collect_global((Out.REQ_COMPLETED_ORDERS, False), CompletedOrder, CompletedOrdersEnd)
 		return [completed_to_order(i) for i in items if i.order.account in ("", client.account)]
+
+	async def get_executions(self) -> list[Execution]:
+		"""The account's executions IB keeps (the current day's, of every client and TWS), oldest first
+		(reqExecutions with an empty filter)."""
+		client = self._client
+
+		def send(req_id: int) -> None:
+			client.send(Out.REQ_EXECUTIONS, 3, req_id, 0, "", "", "", "", "", "")
+		items = await client.collect(send, Execution, ExecutionEnd)
+		account = client.account
+		return sorted((i for i in items if i.account in ("", account)), key=lambda e: e.time)
 
 	async def get_orders(self, params: GetOrdersParams | None = None) -> list[Order]:
 		"""Open orders (default), closed ones (``status=closed``: this session's and IB's completed orders) or all.

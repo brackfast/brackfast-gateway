@@ -20,7 +20,7 @@ from aiohttp import web
 from .. import __version__
 from ..alpaca import Alpaca
 from ..protocol import (
-	BARS_MANY, FINAL, NEWS_MAX, PROTOCOL_VERSION, Account, Assets, BarsMany, CancelAll, CancelOrder, ClosePosition, Earnings, Event, FlattenAll,
+	BARS_MANY, FINAL, Fill, NEWS_MAX, PROTOCOL_VERSION, Account, Assets, BarsMany, CancelAll, CancelOrder, ClosePosition, Earnings, Event, FlattenAll,
 	GetAssets, GetBars, GetBarsMany, GetEarnings, GetNews, GetScan, GetSnapshots, Hello, Message, News, Order, Position, ReplaceOrder, Reply, Scan, SearchSymbols, Snapshots, Status,
 	SubmitBracket, SubmitOco, SubmitOrder, Subscribe, Symbols, Unsubscribe, Welcome, decode_client, encode,
 	extended_hours_problem,
@@ -38,6 +38,7 @@ HELLO_TIMEOUT = 5.0
 START_WAIT = 15.0          # s a client waits for its Welcome while the gateway starts (under the heartbeat's 30 s)
 MAX_OUTBOX = 20_000                     # queued messages; a client this far behind is disconnected
 UI_CLIENT = "gateway-ui"
+FILLS_KEPT = 1000                       # the day's fills kept for clients connecting later (their charts' markers)
 
 
 def _now() -> datetime:
@@ -141,6 +142,7 @@ class GatewayCore:
 		self.account: Account | None = None
 		self.rest_ok = False                     # the last account / positions request worked
 		self.positions: dict[str, Position] = {}
+		self.fills: list[Fill] = []                # the day's fills: each client gets them when it connects (markers)
 		self.events: deque[Event] = deque(maxlen=2000)
 		self.clients: list[Client] = []
 		if market is None:
@@ -159,6 +161,8 @@ class GatewayCore:
 			broker.on_order, broker.on_fill, broker.on_state = self._on_order, self._on_fill, self._stream_state
 			if hasattr(broker, "on_event"):
 				broker.on_event = lambda level, text: self.event(level, text)
+			if hasattr(broker, "on_past_fills"):     # the day's fills from before the start (IB, 2026-12-15)
+				broker.on_past_fills = self._on_past_fills
 			if hasattr(broker, "on_account"):        # the account changed outside the refresh (IB's day P/L came)
 				broker.on_account = lambda: self._spawn(self._refresh())
 			self.broker = broker
@@ -287,9 +291,25 @@ class GatewayCore:
 		self.broadcast(order)
 
 	def _on_fill(self, order: Order, fill) -> None:
+		self._keep_fill(fill)
 		self.broadcast(fill)
 		self.event("info", f"fill {order.id}: {fill.side} {fill.qty:g} {fill.symbol} @ {fill.price:g} ({order.role})")
 		self._refresh_positions_soon()
+
+	def _keep_fill(self, fill: Fill) -> bool:
+		"""Kept for the clients that connect later (today's only, FILLS_KEPT at most). False: known already."""
+		today = _now().date()
+		self.fills = [f for f in self.fills if f.ts.date() == today]
+		if fill in self.fills or fill.ts.date() != today:
+			return False
+		self.fills = [*self.fills[-(FILLS_KEPT - 1):], fill]
+		return True
+
+	def _on_past_fills(self, fills: list) -> None:
+		"""The day's fills from before the start (the broker's): kept and sent, without a line each in the log."""
+		for fill in fills:
+			if self._keep_fill(fill):
+				self.broadcast(fill)
 
 	def _refresh_positions_soon(self) -> None:
 		if self._positions_soon is None:
@@ -422,6 +442,9 @@ class GatewayCore:
 		for o in self.broker.orders.values():
 			if o.status not in FINAL or (o.updated_at is not None and o.updated_at.date() == today):
 				client.send(o)
+		for fill in self.fills:
+			if fill.ts.date() == today:
+				client.send(fill)
 
 	def _publish_market(self, kind: str, symbol: str, msg: Message) -> None:
 		if kind == "quote":
