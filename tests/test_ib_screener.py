@@ -211,8 +211,8 @@ async def test_assets_from_the_directory_and_snapshots_with_the_daily_bars():
 	assert ibkr.data.snapshot_calls == ["AAPL", "SPY", "GONE"]                # nothing opened again
 	ibkr.data.snapshots["SPY"] = snap(1.0, 1.0, 1.0, delayed=True)
 	assert (await market.get_snapshots(["SPY"]))[1] == "delayed"
-	with pytest.raises(ValueError, match="at most 500"):
-		await market.get_snapshots([f"S{i}" for i in range(501)])
+	with pytest.raises(ValueError, match="at most 1000"):
+		await market.get_snapshots([f"S{i}" for i in range(1001)])
 	await market.stop()
 
 
