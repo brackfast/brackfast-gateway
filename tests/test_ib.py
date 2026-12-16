@@ -535,3 +535,54 @@ async def test_the_days_executions_come_as_fills_to_each_client():
 			assert (second.side, second.price) == ("sell", 633.65) and len(core.fills) == 2
 	finally:
 		await core.stop()
+
+
+async def test_the_paper_trading_notice_not_clicked_yet_is_said_so():
+	"""(2026-12-16) IB Gateway after a paper login drops each API connection until its paper trading notice is
+	accepted (error 10141). Said as what to do, not as "cannot reach"; connected once it is clicked."""
+	from brackfast_gateway.ibkrio.errors import IBKRError
+
+	class Notice:
+		account = "DU1234567"
+		tries = 0
+
+		async def open(self):
+			self.tries += 1
+			if self.tries < 3:
+				raise IBKRError(10141, "Paper trading disclaimer must first be accepted for API connection.", -1)
+
+	ibkr = Notice()
+	source = ib.IBSource(port=4002, ibkr=ibkr)
+	said = []
+
+	async def no_wait(awaitable, timeout):
+		awaitable.close()
+		raise TimeoutError
+	real = asyncio.wait_for
+	asyncio.wait_for = no_wait
+	try:
+		await source.open(said.append)
+	finally:
+		asyncio.wait_for = real
+	assert ibkr.tries == 3 and said == ["IB Gateway / TWS: accept the paper trading notice in its window, then it connects"] * 2
+
+
+async def test_a_reset_while_closing_is_not_logged_as_an_error():
+	"""(2026-12-16) Windows' loop logged WinError 10054 in _call_connection_lost as an ERROR with a traceback."""
+	from brackfast_gateway.ibkrio.connection import quiet_resets
+	loop = asyncio.get_running_loop()
+	before = loop.get_exception_handler()
+	loop.set_exception_handler(None)
+	seen = []
+	loop.default_exception_handler = lambda context: seen.append(context)
+	try:
+		quiet_resets(loop)
+		handler = loop.get_exception_handler()
+		handler(loop, {"exception": ConnectionResetError(10054, "reset"),
+			"handle": "<Handle _ProactorBasePipeTransport._call_connection_lost()>"})
+		assert seen == []
+		handler(loop, {"exception": ValueError("other"), "handle": "<Handle something()>"})
+		assert len(seen) == 1
+	finally:
+		del loop.default_exception_handler
+		loop.set_exception_handler(before)

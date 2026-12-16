@@ -34,6 +34,7 @@ from ..protocol import (
 )
 from ..ibkrio import IBKR
 from ..ibkrio.config import MARKET_DATA_TYPES, IBKRConfig, is_paper_account, mask_account
+from ..ibkrio.connection import PAPER_NOTICE
 from ..ibkrio.contracts import US_PRIMARY, symbol_of
 from ..ibkrio.models import (
 	Bar as IBBar, BarsParams, FormingBar, GetOrdersParams, OrderClass, OrderRequest, OrderType, QueryOrderStatus,
@@ -170,7 +171,10 @@ class IBSource:
 				if "configured for" in str(exc) or "not managed" in str(exc):
 					# ibkrio: the account is not the environment's (its text has the whole account number)
 					raise RuntimeError(f"IB Gateway / TWS is not logged in to a {self.environment} account") from None
-				on_wait(f"cannot reach IB Gateway / TWS at {self.url}: {exc}")
+				if getattr(exc, "code", None) == PAPER_NOTICE:     # (a new paper login: its first time, a beta user's)
+					on_wait("IB Gateway / TWS: accept the paper trading notice in its window, then it connects")
+				else:
+					on_wait(f"cannot reach IB Gateway / TWS at {self.url}: {exc}")
 				try:
 					await asyncio.wait_for(self._closing.wait(), backoff)
 				except TimeoutError:

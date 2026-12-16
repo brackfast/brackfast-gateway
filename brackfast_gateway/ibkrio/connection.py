@@ -36,7 +36,9 @@ Listener = Callable[[Any], None]
 # Request ids live in their own range: IB reports errors by "id", which is a request id or an order id.
 _FIRST_REQ_ID = 50_000_000
 # Errors that end a connection attempt (326: client id in use, 50x: socket problems).
-_CONNECT_ERRORS = frozenset({326, 502, 503, 504, 507})
+PAPER_NOTICE = 10141              # "Paper trading disclaimer must first be accepted for API connection": IB Gateway's
+                                  # notice after a paper login, not clicked yet; it drops the connection (2026-12-16)
+_CONNECT_ERRORS = frozenset({326, 502, 503, 504, 507, PAPER_NOTICE})
 SCANNER_ERROR = 162                # IB's market scanner (an unknown scan code; a cancel confirmed)
 _REQUEST_REFUSED = 321
 
@@ -189,6 +191,7 @@ class IBClient:
 
 	async def _connect_once(self) -> None:
 		loop = asyncio.get_running_loop()
+		quiet_resets(loop)
 		self._log.info("connecting to %s:%d as client %d", self.host, self.port, self.client_id)
 		try:
 			self._reader, self._writer = await asyncio.wait_for(
@@ -519,6 +522,23 @@ class IBClient:
 			if code not in (CONNECTIVITY_LOST, CONNECTIVITY_RESTORED, CONNECTIVITY_RESTORED_DATA_LOST):
 				self._log.warning("%s (%d, id %d)", err.message, code, err.req_id)
 		# order errors (id = order id): the listeners (order tracker) get them via _dispatch and log them
+
+
+def quiet_resets(loop: asyncio.AbstractEventLoop) -> None:
+	"""Windows' event loop logs a connection the other side reset while closing as an ERROR with a traceback
+	("_call_connection_lost", WinError 10054; 2026-12-16, IB Gateway dropping each connection before its paper
+	notice was clicked): harmless, the connection is gone either way. Those are dropped; the rest as before.
+	Installed once per loop, and only where no other handler is."""
+	if loop.get_exception_handler() is not None:
+		return
+
+	def handler(loop: asyncio.AbstractEventLoop, context: dict) -> None:
+		exc = context.get("exception")
+		if isinstance(exc, ConnectionResetError) and "_call_connection_lost" in str(context.get("handle", "")):
+			return
+		loop.default_exception_handler(context)
+
+	loop.set_exception_handler(handler)
 
 
 def _types(value: type | tuple[type, ...] | Iterable[type]) -> tuple[type, ...]:
