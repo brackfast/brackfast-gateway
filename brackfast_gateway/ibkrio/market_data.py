@@ -147,8 +147,11 @@ class MarketDataClient:
 			wanted = min(NEWS_PAGE, limit - len(out))
 
 			def send(req_id: int, end=end, wanted=wanted) -> None:
-				client.send(Out.REQ_HISTORICAL_NEWS, req_id, con_id, "+".join(providers), "",
-					news_text(end) if end else "", wanted, "")
+				# the end goes into the field IB's API calls startDateTime: IB answers the newest headlines up to the
+				# time in it, going back; the endDateTime field it ignored (checked 2026-12-16: an end there gave
+				# today's headlines, so a replay's news could not be cut and the paging asked the same page again)
+				client.send(Out.REQ_HISTORICAL_NEWS, req_id, con_id, "+".join(providers),
+					news_text(end) if end else "", "", wanted, "")
 
 			answer = await client.collect(send, HistoricalNews, HistoricalNewsEnd)
 			page = [m for m in answer if isinstance(m, HistoricalNews)]
@@ -168,9 +171,10 @@ class MarketDataClient:
 		return sorted(kept, key=lambda m: m.time, reverse=True)[:limit]
 
 	async def get_news(self, symbols: Iterable[str] | str = (), *, limit: int = 50,
-			start: datetime | None = None) -> list[NewsArticle]:
+			start: datetime | None = None, end: datetime | None = None) -> list[NewsArticle]:
 		"""The newest headlines about ``symbols`` (none: the providers' broad tapes, the whole market's), newest
-		first, ``limit`` at most, from ``start`` on. IBKRError when the account has no news provider."""
+		first, ``limit`` at most, from ``start`` on, up to ``end`` (None: now; a replay's clock). IBKRError when the
+		account has no news provider."""
 		codes = [p.code for p in await self.get_news_providers()]
 		if not codes:
 			raise IBKRError(0, "IB: this account has no news providers")
@@ -180,7 +184,7 @@ class MarketDataClient:
 			asks = [(details[s].contract.con_id, codes, [s]) for s in wanted]
 		else:
 			asks = [(con, [code], []) for code in codes if (con := await self._tape(code)) is not None]
-		found = await asyncio.gather(*(self.historical_news(con, use, start, None, limit) for con, use, _ in asks))
+		found = await asyncio.gather(*(self.historical_news(con, use, start, end, limit) for con, use, _ in asks))
 		out: dict[str, NewsArticle] = {}
 		for (_, _, syms), items in zip(asks, found):
 			for m in items:

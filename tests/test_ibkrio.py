@@ -73,7 +73,7 @@ async def test_history_paged_backwards_without_repeats():
 	first, second = client.sent[0], client.sent[1]
 	assert first[:3] == (Out.REQ_HISTORICAL_NEWS, 1, 42) and first[3] == "BRFG+DJ-N"
 	assert first[4] == "" and first[5] == ""                                      # no start: IB answers newest first
-	assert second[5] == "2026-11-27 17:00:00.0"                                   # the next page ends at the oldest
+	assert second[4] == "2026-11-27 17:00:00.0" and second[5] == ""              # the next page ends at the oldest (IB: in startDateTime)
 	assert len(client.sent) == 3                                                  # past the start: no fourth request
 	limited = await market(FakeClient([("more", [("2026-11-27 18:00:00.0", "a", "A"), ("2026-11-27 17:00:00.0", "b", "B")])])
 		).historical_news(42, ["BRFG"], limit=1)

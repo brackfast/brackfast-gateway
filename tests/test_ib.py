@@ -586,3 +586,19 @@ async def test_a_reset_while_closing_is_not_logged_as_an_error():
 	finally:
 		del loop.default_exception_handler
 		loop.set_exception_handler(before)
+
+
+async def test_news_up_to_a_replays_clock():
+	"""(2026-12-16) A replay asks the headlines up to its clock ("news_range"): IB's historical news end there; not
+	kept, so the live headlines are not mixed with them."""
+	ibkr = FakeIBKR()
+	day = datetime(2026, 10, 19, tzinfo=timezone.utc)
+	ibkr.data.news = [NewsArticle(id=f"n{h}", headline=f"At {h}", created_at=day + timedelta(hours=h), symbols=["CRWV"],
+		source="DJ-N") for h in (12, 14, 16)]
+	market = ib.IBMarket(ib.IBSource(ibkr=ibkr))
+	await market.start()
+	assert "news_range" in market.features
+	items = await market.get_news(["CRWV"], 10, day, day + timedelta(hours=14, minutes=30))
+	assert sorted(i.id for i in items) == ["n12", "n14"]
+	assert sorted(i.id for i in await market.get_news(["CRWV"], 10, day)) == ["n12", "n14", "n16"]
+	await market.stop()

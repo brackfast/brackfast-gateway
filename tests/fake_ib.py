@@ -165,11 +165,12 @@ class FakeData:
 	async def get_news_providers(self, timeout: float = 5.0):
 		return ["BRFG"] if self.news else []
 
-	async def get_news(self, symbols, limit=50, start=None):
-		self.news_calls.append((list(symbols), limit, start))
+	async def get_news(self, symbols, limit=50, start=None, end=None):
+		self.news_calls.append((list(symbols), limit, start) + ((end,) if end is not None else ()))
 		if self.news_fails:
 			raise TimeoutError("no answer to request 1 within 10 s")
-		return [n for n in self.news if start is None or n.created_at >= start][:limit]
+		return [n for n in self.news if (start is None or n.created_at >= start)
+			and (end is None or n.created_at <= end)][:limit]
 
 	async def get_stock_bars(self, params, **_kw):
 		rows = [b for b in self.bars.get(params.symbols[0], ()) if params.start <= b.timestamp <= params.end]

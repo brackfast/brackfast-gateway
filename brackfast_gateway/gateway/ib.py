@@ -534,7 +534,7 @@ class IBMarket:
 	@property
 	def features(self) -> tuple[str, ...]:
 		out = ("assets", "snapshots", "scanner", "symbol_search", "sectors", "earnings") + (
-			("news",) if self.news else ())
+			("news", "news_range") if self.news else ())       # news_range: up to a past time (2026-12-16, replay)
 		return out if self.sectors.enabled else tuple(f for f in out if f not in ("earnings", "sectors"))
 
 	@property
@@ -891,9 +891,15 @@ class IBMarket:
 
 	# -- news, symbol search ----------------------------------------------------------------
 
-	async def get_news(self, symbols: list[str], limit: int, start: datetime | None) -> list[NewsItem]:
+	async def get_news(self, symbols: list[str], limit: int, start: datetime | None,
+			end: datetime | None = None) -> list[NewsItem]:
 		"""Headlines of the account's IB news providers (Briefing.com, Dow Jones, ...): per symbol, or without
-		symbols the providers' broad tapes. IB has no summary or link; the source is the provider's code."""
+		symbols the providers' broad tapes. IB has no summary or link; the source is the provider's code. With
+		``end`` (a replay's clock: "news_range"): up to then, straight from IB, not kept."""
+		if end is not None:
+			found = await self.ibkr.data.get_news(symbols, limit=limit, start=start, end=end)
+			return [NewsItem(id=n.id, time=n.created_at, headline=n.headline, source=n.source, symbols=n.symbols)
+				for n in found]
 		return await self._news_through(symbols, limit, start, asyncio.get_running_loop().time())
 
 	async def _news_through(self, symbols: list[str], limit: int, start: datetime | None, now: float) -> list[NewsItem]:
