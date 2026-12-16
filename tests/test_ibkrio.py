@@ -2,7 +2,7 @@
 backwards, repeats left out, the broad tape for the whole market) and history requests (none before 1980, daily
 pages going on from the oldest bar that came). No IB Gateway."""
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -267,3 +267,38 @@ async def test_a_scan_takes_the_first_list_and_cancels():
 	with pytest.raises(TimeoutError):
 		await Scanner(client).scan("TOP_PERC_GAIN", timeout=0.05)
 	assert client.sent[-1][0] == Out.CANCEL_SCANNER_SUBSCRIPTION
+
+
+async def test_no_bars_are_asked_before_a_symbols_first_bar():
+	"""(2026-12-16) IB left some requests before a listing unanswered (SNDK's daily bars from July 2024, listed on 13
+	February 2025): each cost 60 s. Its first bar (reqHeadTimeStamp, asked once) bounds what is asked."""
+	from brackfast_gateway.ibkrio.models import BarsParams
+	from brackfast_gateway.ibkrio.models.ib import HeadTimestamp
+	head = datetime(2025, 2, 13, 9, tzinfo=timezone.utc)
+
+	class Client:
+		heads = 0
+
+		async def collect(self, send, item=(), end=(), *, single=False, timeout=None):
+			self.heads += 1
+			return [HeadTimestamp(1, str(int(head.timestamp())))]
+
+	class Contracts:
+		async def contract(self, symbol):
+			return SimpleNamespace(sec_type="STK", con_id=760250490, symbol=symbol, wire=lambda: ())
+
+	data = MarketDataClient(Client(), Contracts())
+	asked = []
+
+	async def history(contract, end, span, size, what, rth):
+		asked.append((end, span))
+		return SimpleNamespace(bars=[])
+	data._history = history
+	before = BarsParams(symbols=["SNDK"], timeframe="1Day", start=datetime(2024, 7, 8, tzinfo=timezone.utc),
+		end=datetime(2024, 8, 19, tzinfo=timezone.utc), limit=1500, feed=None)
+	assert await data.get_stock_bars(before) == {"SNDK": []} and asked == []
+	across = BarsParams(symbols=["SNDK"], timeframe="1Day", start=datetime(2024, 7, 8, tzinfo=timezone.utc),
+		end=datetime(2025, 3, 1, tzinfo=timezone.utc), limit=1500, feed=None)
+	await data.get_stock_bars(across)
+	assert asked and all(end - span >= head - timedelta(days=1) for end, span in asked)
+	assert data._client.heads == 1                           # asked once

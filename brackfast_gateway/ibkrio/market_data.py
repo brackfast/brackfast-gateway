@@ -20,7 +20,7 @@ from .connection import IBClient
 from .contracts import Contracts
 from .errors import IBKRError
 from .models.ib import (
-	Contract, HistoricalData, HistoricalNews, HistoricalNewsEnd, HistoricalTickBidAsk, HistoricalTickLast,
+	Contract, HeadTimestamp, HistoricalData, HistoricalNews, HistoricalNewsEnd, HistoricalTickBidAsk, HistoricalTickLast,
 	HistoricalTicks, NewsProvider, NewsProviders, TickPrice, TickSize, TickString,
 )
 from .models.market import (
@@ -124,6 +124,8 @@ class MarketDataClient:
 		self._sem = asyncio.Semaphore(max_concurrent)
 		self._providers: list[NewsProvider] | None = None     # reqNewsProviders' answer, asked once
 		self._tapes: dict[str, int | None] = {}                # provider code -> its broad tape's conId (None: none)
+		self._heads: dict[tuple, datetime | None] = {}         # (conId, what, rth) -> IB's first bar (reqHeadTimeStamp;
+		                                                       # None: IB said it has none to tell)
 
 	# -- news ------------------------------------------------------------------
 
@@ -221,6 +223,14 @@ class MarketDataClient:
 		start = max(params.start or end - timedelta(seconds=_SECONDS[unit] * n * 1000), FIRST_HISTORY)
 		if end <= start:                                 # all of it before IB's first bars
 			return []
+		head = await self.first_bar_time(contract, what, params.rth)
+		if head is not None:
+			# before a symbol's first bar (a new listing, a spin-off) IB answers some requests not at all, not even
+			# "no data": each cost the 60 s timeout (2026-12-16: SNDK's daily bars from July 2024, listed February 2025;
+			# the bar cache asks for the time before the first bar it has)
+			if end < head - timedelta(days=1):
+				return []
+			start = max(start, head - timedelta(days=1))  # (a daily bar's time is its day's start, before the head's)
 		chunk = timedelta(days=_CHUNK_DAYS[unit] * max(1, n if unit in ("sec", "min") else 1))
 		if adjusted:
 			# ADJUSTED_LAST only up to now: one request over the whole span
@@ -265,6 +275,33 @@ class MarketDataClient:
 		if params.limit is not None:
 			out = out[-params.limit:] if params.sort != "desc" else out[:params.limit]
 		return out
+
+	async def first_bar_time(self, contract, what: str, rth: bool) -> datetime | None:
+		"""IB's first bar of a contract (reqHeadTimeStamp), asked once per contract, kind and hours; None: not known
+		(no answer, an error, a contract without a conId)."""
+		con_id = getattr(contract, "con_id", None)
+		if not con_id:
+			return None
+		key = (con_id, what, bool(rth))
+		if key in self._heads:
+			return self._heads[key]
+
+		def send(req_id: int) -> None:
+			self._client.send(Out.REQ_HEAD_TIMESTAMP, req_id, *contract.wire(), False, bool(rth), what, 2)
+
+		try:
+			async with self._sem:
+				items = await self._client.collect(send, HeadTimestamp, single=True, timeout=10)
+			head = datetime.fromtimestamp(int(items[0].timestamp), timezone.utc)
+		except IBKRError as exc:                         # IB's answer: not asked again (the bars are asked as before)
+			self._log.info("first bar of %s (%s): not known: %s", getattr(contract, "symbol", con_id), what, exc)
+			self._heads[key] = None
+			return None
+		except Exception as exc:                         # no answer: asked again next time
+			self._log.info("first bar of %s (%s): not known: %s", getattr(contract, "symbol", con_id), what, exc)
+			return None
+		self._heads[key] = head
+		return head
 
 	async def _history(self, contract, end: datetime | None, span: timedelta, size: str, what: str,
 			rth: bool) -> HistoricalData:
