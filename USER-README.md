@@ -176,8 +176,8 @@ trading programs all go through the gateway, so they share its id and see and ch
 Keep it; a program of your own connected to IB directly needs another id.
 
 With IB there are charts (history, live quotes and bars), orders, the symbol search, news (where your
-IB account has news subscriptions) and earnings reports. A screener's data (all symbols at once) needs
-Alpaca. Without a market data subscription at IB, prices are 15 minutes late.
+IB account has news subscriptions) and earnings reports. Screens run on IB's scans (IB ranks the whole
+market and sends 50 symbols each) or on a watchlist; a screen over the whole market needs Alpaca. Without a market data subscription at IB, prices are 15 minutes late.
 
 When IB Gateway is not running yet, the gateway waits for it and connects as soon as it can.
 

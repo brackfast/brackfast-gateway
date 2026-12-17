@@ -63,8 +63,9 @@ API socket protocol). You start IB Gateway / TWS, log in there and enable its AP
   clients and of TWS are shown with their reference (else IB's permanent id) as `external`.
 - History through the bar cache (`ib.sqlite`), daily bars of the regular session; live quotes and bars (IB's
   5-second real-time bars); the symbol search (about one IB search a second, the newest query wins); news where the
-  account has IB news providers; earnings reports from SEC EDGAR, as with Alpaca. No list of assets, snapshots or
-  screener data: Charts' screener needs Alpaca.
+  account has IB news providers; earnings reports from SEC EDGAR, as with Alpaca. IB's market scanners (50 symbols each,
+  `gateway/ib_screener.py`) for Charts' screens; no list of assets or snapshots of the whole market: a screen over
+  the whole market needs Alpaca.
 - Market data type "delayed": live where the account has a subscription, else 15 minutes late.
 - `tools/ib_data_test.py --port 4002` checks what the account's market data subscriptions give the API (paper only).
 
