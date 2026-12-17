@@ -109,7 +109,7 @@ The window shows the orange LIVE ACCOUNT bar while the gateway trades with real 
 SETTINGS
 --------
 
-Click the gear in the window's title bar (its About tab shows the version and the software the
+Click the gear right of the account bar (its About tab shows the version and the software the
 gateway uses). Paper and live have separate settings. Click Save: while the gateway runs it
 asks whether to restart now (the new settings apply from the next start). OK restarts it with
 the same account; connected clients lose their connection meanwhile.
