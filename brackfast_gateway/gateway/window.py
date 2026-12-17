@@ -415,6 +415,11 @@ class GatewayWindow:
 			else:
 				self._login_popup()
 		elif snap is None:
+			at = imgui.get_cursor_pos()              # Settings reachable while starting too (a wrong IB port)
+			side = _row_height()
+			imgui.set_cursor_pos(imgui.ImVec2(at.x + imgui.get_content_region_avail().x - side * 1.3, at.y))
+			self._settings_button(side)
+			imgui.set_cursor_pos(at)
 			imgui.text(f"starting ... ({core.status.state} {core.status.text})")
 			waiting = next((e for e in reversed(core.events) if e.level != "info"), None)
 			if waiting is not None:                  # IB Gateway / TWS not reached yet: why
@@ -454,7 +459,8 @@ class GatewayWindow:
 		dl.add_text(imgui.get_font(), text_h, imgui.ImVec2(pos.x + 10 + logo + 8, pos.y + (height - text_h) / 2),
 			imgui.get_color_u32(TITLE_TEXT), "Brackfast Gateway")
 
-		buttons = ("settings", "minimize", "close")       # About: a tab of the settings
+		# (the gear went to the account bar's right end 2026-12-17, asked for, as Charts' to its toolbar)
+		buttons = ("minimize", "close")
 		imgui.set_cursor_screen_pos(pos)
 		imgui.invisible_button("##drag", imgui.ImVec2(max(1.0, width - len(buttons) * button_w), height))
 		if imgui.is_item_active() and imgui.is_mouse_dragging(imgui.MouseButton_.left, 0.0):
@@ -472,19 +478,13 @@ class GatewayWindow:
 					imgui.get_color_u32(CLOSE_HOVER if name == "close" else BUTTON_HOVER))
 			cx, cy, s = x + button_w / 2, pos.y + height / 2, round(height * 0.16)
 			col = imgui.get_color_u32(imgui.ImVec4(1, 1, 1, 1) if hovered else TITLE_TEXT)
-			if name == "settings":
-				_gear(dl, cx, cy, s * 1.25, col)
-			elif name == "minimize":
+			if name == "minimize":
 				dl.add_line(imgui.ImVec2(cx - s, cy), imgui.ImVec2(cx + s, cy), col, 1.0)
 			else:
 				dl.add_line(imgui.ImVec2(cx - s, cy - s), imgui.ImVec2(cx + s, cy + s), col, 1.0)
 				dl.add_line(imgui.ImVec2(cx - s, cy + s), imgui.ImVec2(cx + s, cy - s), col, 1.0)
-			if hovered and name == "settings":
-				imgui.set_tooltip("Settings and About")
 			if clicked:
-				if name == "settings":
-					self._open_settings()
-				elif name == "minimize":
+				if name == "minimize":
 					minimize_os_window(imgui.get_window_viewport())
 				else:
 					self._ask("Quit Gateway?", "Connected clients lose their connection.", self._quit)
@@ -997,18 +997,38 @@ class GatewayWindow:
 			if snap.account is not None:
 				text += f"   {snap.account.account}"
 		pos = imgui.get_cursor_screen_pos()
-		width, height = imgui.get_content_region_avail().x, _row_height()
+		height = _row_height()
+		# the bar, then Settings' gear right of it (in the title bar until 2026-12-17)
+		width = imgui.get_content_region_avail().x - height * 1.3 - imgui.get_style().item_spacing.x
 		imgui.get_window_draw_list().add_rect_filled(pos, imgui.ImVec2(pos.x + width, pos.y + height),
 			imgui.get_color_u32(LIVE if live else PAPER), 3.0)
 		size = imgui.calc_text_size(text)
 		imgui.get_window_draw_list().add_text(imgui.ImVec2(pos.x + (width - size.x) / 2, pos.y + (height - size.y) / 2),
 			imgui.get_color_u32(imgui.ImVec4(1, 1, 1, 1)), text)
 		imgui.dummy(imgui.ImVec2(width, height))
+		imgui.same_line()
+		self._settings_button(height)
 		self._update_note()
 		if snap.status.text:
 			imgui.text_colored(RED, snap.status.text)
 		imgui.spacing()
 		self._connection_status(snap)
+
+	def _settings_button(self, height: float) -> None:
+		"""Settings' gear (About is a tab of the settings): a button ``height`` high."""
+		pos = imgui.get_cursor_screen_pos()
+		size = imgui.ImVec2(round(height * 1.3), height)
+		clicked = imgui.invisible_button("##settings", size)
+		hovered = imgui.is_item_hovered()
+		dl = imgui.get_window_draw_list()
+		dl.add_rect_filled(pos, imgui.ImVec2(pos.x + size.x, pos.y + size.y),
+			imgui.get_color_u32(imgui.Col_.button_hovered if hovered else imgui.Col_.button), 3.0)
+		_gear(dl, pos.x + size.x / 2, pos.y + size.y / 2, height * 0.27,
+			imgui.get_color_u32(imgui.ImVec4(1, 1, 1, 1) if hovered else TITLE_TEXT))
+		if hovered:
+			imgui.set_tooltip("Settings and About")
+		if clicked:
+			self._open_settings()
 
 	def _update_note(self) -> None:
 		"""A newer version on the website: a line under the account bar (no popup), the download page a click away;
