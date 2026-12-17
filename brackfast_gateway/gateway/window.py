@@ -1074,14 +1074,17 @@ class GatewayWindow:
 		s = snap.status
 		n = len(snap.clients)
 		rows = [("Account", ON if s.trading_connected else OFF, "simulated in the gateway")] if snap.simulated else [
-			("Alpaca Trading API", ON if snap.rest_ok else OFF, "connected" if snap.rest_ok else "disconnected"),
+			# (with IB its connection to IB Gateway / TWS, 2026-12-17: the row said "Alpaca Trading API")
+			("Alpaca Trading API" if snap.provider == "Alpaca" else "IB Gateway / TWS", ON if snap.rest_ok else OFF,
+				"connected" if snap.rest_ok else "disconnected"),
 			("Trading Stream", ON if s.trading_connected else OFF, "connected" if s.trading_connected
 				else "disconnected"),
 		]
 		rows += [
 			# grey while no client has subscribed anything (the stream is not opened then), red when it should run
 			("Market Data Stream", ON if s.market_data_connected else OFF if snap.market_symbols else IDLE,
-				f"{'connected' if s.market_data_connected else 'disconnected'} ({snap.feed})"),
+				# the feed (Alpaca's IEX or SIP) in brackets; none with IB: no "()" (2026-12-17)
+				("connected" if s.market_data_connected else "disconnected") + (f" ({snap.feed})" if snap.feed else "")),
 			("API Server", ON if s.state == "ready" else OFF, f"listening on {snap.address}" if s.state == "ready"
 				else s.state),
 			("API Client", ON if n else OFF, f"{n} connected" if n else "disconnected"),
