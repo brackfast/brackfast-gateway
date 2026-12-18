@@ -567,6 +567,45 @@ async def test_the_paper_trading_notice_not_clicked_yet_is_said_so():
 	assert ibkr.tries == 3 and said == ["IB Gateway / TWS: accept the paper trading notice in its window, then it connects"] * 2
 
 
+async def test_ib_gateway_not_running_is_said_in_one_short_line():
+	"""(2026-12-18) Nothing listening on the port: the apps showed "gateway not reachable at ...: ConnectionRefusedError(22,
+	'The remote computer refused ...', None, 1225, None)" across a chart. Now one short line; the details in the log."""
+	import socket
+	from brackfast_gateway.ibkrio.connection import IBClient, NotRunning
+	with socket.socket() as s:                   # a port nothing listens on
+		s.bind(("127.0.0.1", 0))
+		port = s.getsockname()[1]
+	client = IBClient("127.0.0.1", port, 31)
+	try:
+		await client.connect()
+	except NotRunning as exc:
+		assert str(exc) == "IB Gateway / TWS not running"
+	else:
+		raise AssertionError("connected to nothing")
+
+	class Down:
+		account = "DU1234567"
+		tries = 0
+
+		async def open(self):
+			self.tries += 1
+			if self.tries < 2:
+				raise NotRunning("IB Gateway / TWS not running")
+
+	said = []
+
+	async def no_wait(awaitable, timeout):
+		awaitable.close()
+		raise TimeoutError
+	real = asyncio.wait_for
+	asyncio.wait_for = no_wait
+	try:
+		await ib.IBSource(port=4002, ibkr=Down()).open(said.append)
+	finally:
+		asyncio.wait_for = real
+	assert said == ["IB Gateway / TWS not running? No answer at 127.0.0.1:4002; trying again"]
+
+
 async def test_a_reset_while_closing_is_not_logged_as_an_error():
 	"""(2026-12-16) Windows' loop logged WinError 10054 in _call_connection_lost as an ERROR with a traceback."""
 	from brackfast_gateway.ibkrio.connection import quiet_resets

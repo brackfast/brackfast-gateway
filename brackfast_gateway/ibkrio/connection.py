@@ -43,6 +43,10 @@ SCANNER_ERROR = 162                # IB's market scanner (an unknown scan code; 
 _REQUEST_REFUSED = 321
 
 
+class NotRunning(ConnectionError):
+	"""Nothing answers at the host and port: IB Gateway / TWS is not started (or listens on another port)."""
+
+
 class _Pending:
 	"""Collects the answers of one request until its end message (or the first answer when ``single``)."""
 
@@ -197,7 +201,9 @@ class IBClient:
 			self._reader, self._writer = await asyncio.wait_for(
 				asyncio.open_connection(self.host, self.port), self.timeout)
 		except (OSError, asyncio.TimeoutError) as exc:
-			raise ConnectionError(f"gateway not reachable at {self.host}:{self.port}: {exc!r}") from exc
+			# short: the apps show it in a chart or a list (2026-12-18); the details go to the log only
+			self._log.info("no answer at %s:%d: %r", self.host, self.port, exc)
+			raise NotRunning("IB Gateway / TWS not running") from exc
 		self._api_ready = loop.create_future()
 		self.server_version = 0
 		self._writer.write(protocol.handshake())

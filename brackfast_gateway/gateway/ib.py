@@ -34,7 +34,7 @@ from ..protocol import (
 )
 from ..ibkrio import IBKR
 from ..ibkrio.config import MARKET_DATA_TYPES, IBKRConfig, is_paper_account, mask_account
-from ..ibkrio.connection import PAPER_NOTICE
+from ..ibkrio.connection import PAPER_NOTICE, NotRunning
 from ..ibkrio.contracts import US_PRIMARY, symbol_of
 from ..ibkrio.models import (
 	Bar as IBBar, BarsParams, FormingBar, GetOrdersParams, OrderClass, OrderRequest, OrderType, QueryOrderStatus,
@@ -174,7 +174,8 @@ class IBSource:
 				if getattr(exc, "code", None) == PAPER_NOTICE:     # (a new paper login: its first time, a beta user's)
 					on_wait("IB Gateway / TWS: accept the paper trading notice in its window, then it connects")
 				else:
-					on_wait(f"cannot reach IB Gateway / TWS at {self.url}: {exc}")
+					on_wait(f"IB Gateway / TWS not running? No answer at {self.host}:{self.port}; trying again"
+						if isinstance(exc, NotRunning) else f"cannot reach IB Gateway / TWS at {self.url}: {exc}")
 				try:
 					await asyncio.wait_for(self._closing.wait(), backoff)
 				except TimeoutError:
