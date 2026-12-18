@@ -36,7 +36,9 @@ build-backend = "hatchling.build"
 # the one place the version is defined: the latest git tag vX.Y.Z (git tag -a v0.2.0). Commits after it
 # give X.Y.(Z+1).devN+g<commit>, uncommitted changes add .d<date>
 source = "vcs"
-raw-options = { fallback_version = "0.0.0" }
+# in the monorepo (since 2026-12-18) the tags are gateway/vX.Y.Z and the repository is the folder above; on the GitHub
+# mirror they are vX.Y.Z: both count
+raw-options = { fallback_version = "0.0.0", search_parent_directories = true, tag_regex = "^(?:gateway/)?v(?P<version>\\d+\\.\\d+\\.\\d+.*)$", git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "gateway/v*", "--match", "v*"] }
 
 [tool.hatch.build.hooks.vcs]
 version-file = "brackfast_gateway/_version.py"     # written at install / build (not in git): brackfast_gateway.__version__
