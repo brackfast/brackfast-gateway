@@ -165,7 +165,7 @@ class IBSource:
 		backoff = 1.0
 		while not self._closing.is_set():
 			try:
-				await self.ibkr.open()
+				await self._unless_closing(self.ibkr.open())
 				break
 			except Exception as exc:
 				if "configured for" in str(exc) or "not managed" in str(exc):
@@ -190,6 +190,21 @@ class IBSource:
 			await self.ibkr.close()
 			self._opened = False
 			raise RuntimeError(f"IB account {mask_account(self.ibkr.account)} is not a {self.environment} account")
+
+	async def _unless_closing(self, awaitable) -> None:
+		"""``awaitable``, given up when the gateway stops: a try to connect may wait behind the market data's (each
+		about 2 s on Windows while nothing listens), and Quit waited for all of them (2026-12-18)."""
+		task = asyncio.ensure_future(awaitable)
+		closing = asyncio.ensure_future(self._closing.wait())
+		try:
+			await asyncio.wait({task, closing}, return_when=asyncio.FIRST_COMPLETED)
+		finally:
+			closing.cancel()
+		if not task.done():
+			task.cancel()
+			await asyncio.gather(task, return_exceptions=True)
+			raise RuntimeError("stopped")
+		task.result()
 
 	async def close(self) -> None:
 		self._closing.set()

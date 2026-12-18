@@ -387,6 +387,9 @@ class GatewayWindow:
 		if launcher.poll_restart():
 			pass                                    # stopping for a restart (Settings, Save): not the end of the window
 		elif launcher.failed_start():
+			if self.quitting:                        # Quit while starting (IB Gateway not running): the end, not
+				hello_imgui.get_runner_params().app_shall_exit = True     # the login dialog (2026-12-18)
+				return
 			self.login_error = str(launcher.error)              # e.g. wrong keys: back to the login form
 			launcher.reset()
 		elif launcher.thread is not None and not launcher.thread.is_alive():
@@ -788,6 +791,7 @@ class GatewayWindow:
 				log.warning("cannot open the licenses: %s", exc)
 
 	def _quit(self) -> None:
+		self.quitting = True
 		if self.launcher.core is not None:
 			self.launcher.core.request_stop()        # the window closes when the gateway has stopped
 		else:

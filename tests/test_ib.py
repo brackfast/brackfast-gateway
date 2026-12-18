@@ -606,6 +606,30 @@ async def test_ib_gateway_not_running_is_said_in_one_short_line():
 	assert said == ["IB Gateway / TWS not running? No answer at 127.0.0.1:4002; trying again"]
 
 
+async def test_quit_while_waiting_for_ib_gateway_stops_at_once():
+	"""(2026-12-18) Quit while IB Gateway was not running waited until the try to connect came back, which waited
+	behind the market data's tries (about 2 s each on Windows): a minute or more. Now the try is given up."""
+	class Stuck:
+		account = ""
+
+		async def open(self):
+			await asyncio.sleep(3600)
+
+		async def close(self):
+			pass
+
+	source = ib.IBSource(port=4002, ibkr=Stuck())
+	opening = asyncio.ensure_future(source.open())
+	await asyncio.sleep(0.05)
+	await source.close()
+	try:
+		await asyncio.wait_for(opening, 1)
+	except RuntimeError as exc:
+		assert str(exc) == "stopped"
+	else:
+		raise AssertionError("opened")
+
+
 async def test_a_reset_while_closing_is_not_logged_as_an_error():
 	"""(2026-12-16) Windows' loop logged WinError 10054 in _call_connection_lost as an ERROR with a traceback."""
 	from brackfast_gateway.ibkrio.connection import quiet_resets
