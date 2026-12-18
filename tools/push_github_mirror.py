@@ -29,6 +29,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+MONOREPO = ROOT.parent                         # since 2026-12-18 this folder is part of the monorepo brackfast
+PREFIX = ROOT.name                             # the folder in it; its tags there are refs/tags/<PREFIX>/<tag>
 GITHUB_URL = re.compile(r"^(git@github\.com:|https://github\.com/)[\w.-]+/[\w.-]+?(\.git)?$")
 REFSPECS = ["refs/heads/main:refs/heads/main", "refs/tags/*:refs/tags/*"]
 IDENTITY = "Brackfast <363213632+brackfast-io@users.noreply.github.com>"     # the GitHub account brackfast-io (its no-reply address); until 2026-11-30 "Brackfast Gateway <noreply@brackfast.io>"
@@ -80,10 +82,22 @@ def replacements(names: set[str]) -> list[str]:
 	return lines + [f"regex:\\b{re.escape(n)}\\b==>{FIRST_NAME}" for n in sorted(first)]
 
 
+def split_clone(clone: Path) -> None:
+	"""A bare repository at clone with this folder's history alone, as it was before the monorepo: main from
+	`git subtree split` (the same commit ids as the old repository had), the tags from refs/tags/<PREFIX>/*.
+	Nothing of the monorepo's other folders gets into it."""
+	git("init", "--quiet", "--bare", str(clone), cwd=MONOREPO)
+	split = git("subtree", "split", "--quiet", f"--prefix={PREFIX}", "main", cwd=MONOREPO)
+	git("push", "--quiet", str(clone), f"{split}:refs/heads/main", f"refs/tags/{PREFIX}/*:refs/tags/*", cwd=MONOREPO)
+	files = git("ls-tree", "-r", "--name-only", "main", cwd=clone).splitlines()
+	if any(f.startswith(("charts/", "company/", "gateway/", "orders/")) for f in files):
+		sys.exit("the split holds another folder of the monorepo: not pushed")
+
+
 def rewritten_clone(work: Path, extra: Path | None) -> Path:
 	"""A bare clone of ROOT without personal names; ROOT and origin stay as they are."""
 	clone = work / "mirror.git"
-	git("clone", "--quiet", "--bare", "--no-local", str(ROOT), str(clone))
+	split_clone(clone)
 	names, emails = people(clone)
 	mailmap, expressions, paths = work / "mailmap", work / "replace.txt", work / "paths.txt"
 	paths.write_text("".join(f"{p}\n" for p in EXCLUDE), encoding="utf-8")
