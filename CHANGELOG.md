@@ -9,6 +9,9 @@ What each version brings, for users. The build writes the section of the version
 - **The status says why it waits for IB Gateway**: while IB Gateway / TWS is not running (or its paper trading
   notice is not accepted yet) the status the apps get says so in its text (state `starting`, no trade updates), so
   Brackfast Charts shows "IB Gateway / TWS not reached" in place of a green light. Cleared once it connects.
+- **IB Gateway closed: the apps are told**: with IB Gateway closed while everything ran, the gateway's window said
+  disconnected, but the status sent to the apps still said the trade updates were connected (Brackfast Charts' light
+  stayed green). Now they get it, and again once IB Gateway is back.
 - **A new welcome once IB Gateway is there**: an app that connected while the gateway waited for IB Gateway got a
   welcome without the account and without IB's features (news stayed off until a restart). Once IB Gateway is
   connected the gateway sends it the welcome again, with the account, the features, the orders and positions.

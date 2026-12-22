@@ -271,6 +271,9 @@ class IBBroker:
 		await self._load()
 		# ibkrio reconnects by itself; the orders stream's ready event (again) then brings the orders anew
 		ibkr.orders.on_ready(lambda _m: (self.on_state(), self._spawn(self._load())))
+		# the status from the orders stream's own disconnect: it is not ready only then (2026-12-22: told from the
+		# client's, which comes first, the status still said connected, and Charts' light stayed green)
+		ibkr.orders.on_disconnected(lambda _m: self.on_state())
 		self._spawn(self._account_with_pnl())
 		self.on_event("info", f"connected to IB Gateway / TWS at {self.source.url}: {self.environment} account "
 			f"{mask_account(ibkr.account)}")
@@ -286,7 +289,7 @@ class IBBroker:
 	def _on_client(self, msg: Any) -> None:
 		if type(msg) is StreamDisconnected and self._ready:
 			self.on_event("warning", f"IB Gateway / TWS disconnected ({self.source.url}); reconnecting")
-			self.on_state()
+			# (the status: from the orders stream's on_disconnected, start: it is still ready here)
 
 	async def _load(self) -> None:
 		"""The open orders (all clients' and TWS's), as after connecting again; then the day's executions as fills

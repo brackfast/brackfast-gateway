@@ -651,6 +651,21 @@ async def test_the_status_says_ib_gateway_is_not_reached_until_it_is(monkeypatch
 		await core.stop()
 
 
+async def test_ib_gateway_closed_later_says_the_trade_updates_are_down(ib_gateway):
+	"""(2026-12-22) IB Gateway closed while all ran: the gateway's window said disconnected, Charts' light stayed green.
+	The status was sent from the client's disconnect, before the orders stream counted itself down. Now from the
+	stream's own: trading_connected false, and true again once ibkrio has reconnected."""
+	core, ibkr, connect = ib_gateway
+	conn = await connect()
+	await conn.wait(lambda m: isinstance(m, Status) and m.trading_connected)
+	ibkr.orders.lose()
+	down = await conn.wait(lambda m: isinstance(m, Status) and not m.trading_connected)
+	assert down.state == "ready"
+	conn.got.clear()                             # (wait looks from the first message on)
+	ibkr.orders.regain()
+	await conn.wait(lambda m: isinstance(m, Status) and m.trading_connected)
+
+
 async def test_quit_while_waiting_for_ib_gateway_stops_at_once():
 	"""(2026-12-18) Quit while IB Gateway was not running waited until the try to connect came back, which waited
 	behind the market data's tries (about 2 s each on Windows): a minute or more. Now the try is given up."""

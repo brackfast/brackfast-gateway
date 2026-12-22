@@ -25,12 +25,28 @@ class FakeOrders:
 	def __init__(self) -> None:
 		self.listeners: list = []
 		self.is_ready = False
+		self.ready_handlers: list = []
+		self.lost_handlers: list = []
 
 	def on_trade_update(self, listener) -> None:
 		self.listeners.append(listener)
 
 	def on_ready(self, listener) -> None:
-		pass
+		self.ready_handlers.append(listener)
+
+	def on_disconnected(self, listener) -> None:
+		self.lost_handlers.append(listener)
+
+	def lose(self) -> None:
+		"""IB Gateway closed: as ibkrio's stream, not ready, then its StreamDisconnected."""
+		self.is_ready = False
+		for handler in self.lost_handlers:
+			handler(None)
+
+	def regain(self) -> None:
+		self.is_ready = True
+		for handler in self.ready_handlers:
+			handler(None)
 
 	async def start(self) -> None:
 		self.is_ready = True
