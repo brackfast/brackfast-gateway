@@ -9,6 +9,9 @@ What each version brings, for users. The build writes the section of the version
 - **The status says why it waits for IB Gateway**: while IB Gateway / TWS is not running (or its paper trading
   notice is not accepted yet) the status the apps get says so in its text (state `starting`, no trade updates), so
   Brackfast Charts shows "IB Gateway / TWS not reached" in place of a green light. Cleared once it connects.
+- **A new welcome once IB Gateway is there**: an app that connected while the gateway waited for IB Gateway got a
+  welcome without the account and without IB's features (news stayed off until a restart). Once IB Gateway is
+  connected the gateway sends it the welcome again, with the account, the features, the orders and positions.
 - **The free feed says so**: on Alpaca's `iex` feed (the free plan) the gateway's welcome carries the feature
   `iex_volume`: its volumes are the IEX exchange's only, a few percent of the market's. Brackfast Charts lowers the
   example screens' volume thresholds for it. `sip` and Interactive Brokers do not send it.

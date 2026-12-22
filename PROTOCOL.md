@@ -21,6 +21,10 @@ not depend on the broker, so an app written for it works with any gateway that s
    `position` per open position, and every working `order` (plus the orders that finished
    today).
 3. From then on the gateway sends every change. Commands can be sent at any time.
+4. A client that connected while the gateway was still waiting for its broker (IB Gateway / TWS not running: its
+   `welcome` comes after 15 s, with `status` `starting`, no account and not all features) gets the whole of step 2
+   again once the broker is connected (since 2026-12-22). A client takes a second `welcome` as the first: the
+   account and the features anew, its orders and positions sent again, its history asked again.
 
 The gateway closes the connection with code 1008 if `hello` is missing or the protocol version is
 not supported. By default it accepts connections from the local machine only.

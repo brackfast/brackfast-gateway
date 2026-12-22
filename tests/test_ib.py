@@ -609,11 +609,13 @@ async def test_ib_gateway_not_running_is_said_in_one_short_line():
 async def test_the_status_says_ib_gateway_is_not_reached_until_it_is(monkeypatch):
 	"""(2026-12-22) IB Gateway not running: the gateway runs, a client gets its Welcome after START_WAIT, and Brackfast
 	Charts showed "IBKR Paper" in green. The status says why it waits (``text``, state starting, no trade updates);
-	once IB Gateway answers: ready, trade updates connected, the text cleared."""
+	once IB Gateway answers: ready, trade updates connected, the text cleared, and the Welcome sent again with the
+	account and the features."""
 	from brackfast_gateway.gateway import core as core_mod
 	from brackfast_gateway.ibkrio.connection import NotRunning
 	monkeypatch.setattr(core_mod, "START_WAIT", 0.05)
 	ibkr = FakeIBKR()
+	ibkr.data.news = [NewsArticle(id="n1", headline="SPY up", created_at=T0, symbols=["SPY"], source="BRFG")]
 	up = asyncio.Event()
 	opened = ibkr.open
 
@@ -634,13 +636,16 @@ async def test_the_status_says_ib_gateway_is_not_reached_until_it_is(monkeypatch
 			conn = Conn(await session.ws_connect(f"ws://127.0.0.1:{core.port}/"))
 			await conn.send(Hello(protocol=PROTOCOL_VERSION, client="early"))
 			welcome = await conn.wait(lambda m: isinstance(m, Welcome))
-			assert welcome.broker == "ibkr"
+			assert welcome.broker == "ibkr" and welcome.account == "" and "news" not in welcome.features
 			status = await conn.wait(lambda m: isinstance(m, Status))
 			assert status.state == "starting" and not status.trading_connected
 			assert status.text == "IB Gateway / TWS not running? No answer at 127.0.0.1:4002; trying again"
 			up.set()                                 # IB Gateway started: the next try (1 s later) connects
 			ready = await conn.wait(lambda m: isinstance(m, Status) and m.state == "ready", timeout=5)
 			assert ready.trading_connected and ready.text == ""
+			# and a second Welcome, now with the account and IB's features (news: before, none until a restart)
+			again = await conn.wait(lambda m: isinstance(m, Welcome) and m is not welcome)
+			assert again.account == "DU123456" and "news" in again.features
 		await start
 	finally:
 		await core.stop()

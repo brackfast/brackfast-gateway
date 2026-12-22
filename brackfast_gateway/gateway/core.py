@@ -208,6 +208,13 @@ class GatewayCore:
 			raise
 		self._started.set()
 		self._set_status("ready", "")
+		# the clients there already got their Welcome while it waited for the broker (START_WAIT: IB Gateway not
+		# running): without the account and the broker's features (IB's news). Sent again, whole (2026-12-22)
+		early = list(self.clients)
+		for client in early:
+			self._welcome(client)
+		if early:
+			self.event("info", f"{self.broker.name} connected: the Welcome sent again to {len(early)} client(s)")
 		self._loops = [self._spawn(self._refresh_loop()), self._spawn(self._poll_loop()), self._spawn(self._snapshot_loop())]
 
 	async def stop(self) -> None:
