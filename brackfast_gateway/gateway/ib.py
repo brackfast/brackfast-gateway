@@ -225,6 +225,9 @@ class IBBroker:
 		self.on_order, self.on_fill, self.on_state, self.on_event = on_order, on_fill, on_state, on_event
 		self.on_account: Callable[[], None] = lambda: None     # the account changed (the day P/L came): sent again
 		self.on_past_fills: Callable[[list[Fill]], None] = lambda fills: None   # the day's fills from before the start
+		# why it still waits for IB Gateway / TWS at the start (not running, the paper notice): the core puts it into
+		# Status.text too, so the clients can say it (2026-12-22)
+		self.on_wait: Callable[[str], None] = lambda text: self.on_event("warning", text)
 		self.orders: dict[str, Order] = {}
 		self._ib_ids: dict[str, str] = {}        # gateway id -> ibkrio order id (IB permanent id)
 		self._gw_ids: dict[str, str] = {}        # ibkrio order id -> gateway id
@@ -261,7 +264,7 @@ class IBBroker:
 		ibkr = self.ibkr
 		ibkr.client.add_listener(self._on_client)
 		ibkr.orders.on_trade_update(self._on_update)
-		await self.source.open(lambda text: self.on_event("warning", text))
+		await self.source.open(lambda text: self.on_wait(text))
 		await ibkr.orders.start()
 		self._ready = True
 		ibkr.trading.daily_pnl()                     # asked now: the day P/L (last_equity) ready sooner

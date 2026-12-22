@@ -161,6 +161,8 @@ class GatewayCore:
 			broker.on_order, broker.on_fill, broker.on_state = self._on_order, self._on_fill, self._stream_state
 			if hasattr(broker, "on_event"):
 				broker.on_event = lambda level, text: self.event(level, text)
+			if hasattr(broker, "on_wait"):           # still waiting for the broker (IB Gateway not running): in Status.text
+				broker.on_wait = self._broker_waits
 			if hasattr(broker, "on_past_fills"):     # the day's fills from before the start (IB, 2026-12-15)
 				broker.on_past_fills = self._on_past_fills
 			if hasattr(broker, "on_account"):        # the account changed outside the refresh (IB's day P/L came)
@@ -274,6 +276,13 @@ class GatewayCore:
 		s.trading_connected = self.broker.connected
 		s.market_data_connected = self.market.connected
 		self.broadcast(s)
+
+	def _broker_waits(self, text: str) -> None:
+		"""The start still waits for the broker (IB Gateway / TWS not running, its paper notice not accepted): an event
+		and the status' text, so that a client says why it has no account yet (2026-12-22: Charts showed green)."""
+		self.event("warning", text)
+		if self.status.state == "starting":
+			self._set_status(text=text)
 
 	def _stream_state(self) -> None:
 		trading, market = self.broker.connected, self.market.connected

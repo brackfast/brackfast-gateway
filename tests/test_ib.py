@@ -606,6 +606,46 @@ async def test_ib_gateway_not_running_is_said_in_one_short_line():
 	assert said == ["IB Gateway / TWS not running? No answer at 127.0.0.1:4002; trying again"]
 
 
+async def test_the_status_says_ib_gateway_is_not_reached_until_it_is(monkeypatch):
+	"""(2026-12-22) IB Gateway not running: the gateway runs, a client gets its Welcome after START_WAIT, and Brackfast
+	Charts showed "IBKR Paper" in green. The status says why it waits (``text``, state starting, no trade updates);
+	once IB Gateway answers: ready, trade updates connected, the text cleared."""
+	from brackfast_gateway.gateway import core as core_mod
+	from brackfast_gateway.ibkrio.connection import NotRunning
+	monkeypatch.setattr(core_mod, "START_WAIT", 0.05)
+	ibkr = FakeIBKR()
+	up = asyncio.Event()
+	opened = ibkr.open
+
+	async def open_once_up():
+		if not up.is_set():
+			raise NotRunning("IB Gateway / TWS not running")
+		await opened()
+	ibkr.open = open_once_up
+	source = ib.IBSource(port=4002, ibkr=ibkr)
+	core = GatewayCore(market=ib.IBMarket(source), broker=ib.IBBroker(source), port=free_port())
+	start = asyncio.create_task(core.start())
+	try:
+		for _ in range(100):
+			await asyncio.sleep(0.01)
+			if core._runner is not None and core.status.text:
+				break
+		async with aiohttp.ClientSession() as session:
+			conn = Conn(await session.ws_connect(f"ws://127.0.0.1:{core.port}/"))
+			await conn.send(Hello(protocol=PROTOCOL_VERSION, client="early"))
+			welcome = await conn.wait(lambda m: isinstance(m, Welcome))
+			assert welcome.broker == "ibkr"
+			status = await conn.wait(lambda m: isinstance(m, Status))
+			assert status.state == "starting" and not status.trading_connected
+			assert status.text == "IB Gateway / TWS not running? No answer at 127.0.0.1:4002; trying again"
+			up.set()                                 # IB Gateway started: the next try (1 s later) connects
+			ready = await conn.wait(lambda m: isinstance(m, Status) and m.state == "ready", timeout=5)
+			assert ready.trading_connected and ready.text == ""
+		await start
+	finally:
+		await core.stop()
+
+
 async def test_quit_while_waiting_for_ib_gateway_stops_at_once():
 	"""(2026-12-18) Quit while IB Gateway was not running waited until the try to connect came back, which waited
 	behind the market data's tries (about 2 s each on Windows): a minute or more. Now the try is given up."""
