@@ -38,7 +38,7 @@ from ..ibkrio.connection import PAPER_NOTICE, NotRunning
 from ..ibkrio.contracts import US_PRIMARY, symbol_of
 from ..ibkrio.models import (
 	Bar as IBBar, BarsParams, FormingBar, GetOrdersParams, OrderClass, OrderRequest, OrderType, QueryOrderStatus,
-	Quote as IBQuote, ReplaceOrderRequest, StopLoss, StreamDisconnected, TakeProfit, TradeUpdate,
+	Quote as IBQuote, ReplaceOrderRequest, StopLoss, StreamDisconnected, StreamReady, TakeProfit, TradeUpdate,
 )
 from ..ibkrio.models.stream import Error as IBStreamError
 from . import kinds, redact
@@ -535,7 +535,10 @@ class IBMarket:
 		self.publish = publish
 		self.on_state: Callable[[], None] = lambda: None
 		self.quote_interval = quote_interval
-		self.news = False                         # the account has news providers (asked at the start)
+		self.news = False                         # the account has news providers (asked at the start, and again
+		                                          # after every reconnect)
+		self.on_features: Callable[[], None] = lambda: None   # ``features`` changed (the gateway sets it)
+		self._started = False
 		self._news_kept: dict[tuple[str, ...], KeptNews] = {}    # the symbols asked -> their headlines (``get_news``)
 		self._quote_refs: dict[str, int] = {}
 		self._bar_refs: dict[str, int] = {}
@@ -576,6 +579,7 @@ class IBMarket:
 		stocks.on(IBBar, self._on_bar)
 		stocks.on(FormingBar, self._on_bar)
 		self.ibkr.client.add_listener(self._on_client)
+		stocks.on(StreamReady, self._on_ready)
 		stocks.on(IBStreamError, lambda e: log.warning("%s market data: %s (%s)", e.symbol or "", e.msg, e.code))
 
 	async def check(self) -> None:
@@ -585,16 +589,36 @@ class IBMarket:
 		if type(msg) is StreamDisconnected:
 			self._lines.drop_all()                # the snapshots' held lines are gone with the connection
 
+	def _on_ready(self, _msg: Any) -> None:
+		"""ibkrio connected again (IB Gateway / TWS closed and started again): the news providers asked anew, as
+		at the start (2026-12-23: they stayed what they were at the start)."""
+		if self._started:
+			task = asyncio.get_running_loop().create_task(self._renew_news())
+			self._tasks.append(task)
+			task.add_done_callback(lambda t: t in self._tasks and self._tasks.remove(t))
+
+	async def _ask_news(self, fresh: bool = False) -> bool:
+		"""Whether the account has news providers: two tries of 5 s; no answer: what was known (False at first)."""
+		for attempt in range(2):                  # news: only where the account has a provider
+			try:
+				return bool(await self.ibkr.data.get_news_providers(timeout=5.0, fresh=fresh))
+			except Exception as exc:              # no answer in time: once more, else as before until a reconnect
+				log.warning("news providers (attempt %d): %s", attempt + 1, exc or type(exc).__name__)
+		return self.news
+
+	async def _renew_news(self) -> None:
+		news = await self._ask_news(fresh=True)
+		if news != self.news:
+			self.news = news
+			self._news_kept.clear()
+			self.on_features()
+
 	async def start(self) -> None:
 		self._listen()
 		await self.ibkr.stocks.start()
 		self.on_state()
-		for attempt in range(2):                  # news: only where the account has a provider
-			try:
-				self.news = bool(await self.ibkr.data.get_news_providers(timeout=5.0))
-				break
-			except Exception as exc:              # no answer in time: once more, else no news until a restart
-				log.warning("news providers (attempt %d): %s", attempt + 1, exc or type(exc).__name__)
+		self.news = await self._ask_news()
+		self._started = True
 		loop = asyncio.get_running_loop()
 		self._tasks = [loop.create_task(self._quote_loop())]
 		if self.sectors.enabled:

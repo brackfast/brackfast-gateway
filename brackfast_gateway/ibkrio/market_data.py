@@ -127,8 +127,11 @@ class MarketDataClient:
 
 	# -- news ------------------------------------------------------------------
 
-	async def get_news_providers(self, timeout: float = 10.0) -> list[NewsProvider]:
-		"""The news providers this account may ask (asked once per client)."""
+	async def get_news_providers(self, timeout: float = 10.0, fresh: bool = False) -> list[NewsProvider]:
+		"""The news providers this account may ask (asked once per client; ``fresh``: asked again, as after IB
+		Gateway / TWS was started again)."""
+		if fresh:
+			self._providers, self._tapes = None, {}
 		if self._providers is None:
 			found = await self._client.collect_global((Out.REQ_NEWS_PROVIDERS,), (), NewsProviders, timeout=timeout)
 			self._providers = found[0].providers if found else []

@@ -454,7 +454,7 @@ async def test_a_client_there_before_the_start_is_over_gets_the_whole_welcome():
 	asked, go = asyncio.Event(), asyncio.Event()
 	providers = ibkr.data.get_news_providers
 
-	async def slow(timeout: float = 5.0):
+	async def slow(timeout: float = 5.0, fresh: bool = False):
 		asked.set()
 		await go.wait()
 		return await providers(timeout)
@@ -665,6 +665,28 @@ async def test_ib_gateway_closed_later_says_the_trade_updates_are_down(ib_gatewa
 	ibkr.orders.regain()
 	await conn.wait(lambda m: isinstance(m, Status) and m.trading_connected)
 
+
+
+async def test_ib_gateway_started_again_asks_the_news_providers_anew(ib_gateway):
+	"""(2026-12-23) IB Gateway closed and started again: the news providers stayed what they were at the start. Now
+	asked again once ibkrio is ready again; changed features: the clients get the whole Welcome again."""
+	from brackfast_gateway.ibkrio.models import StreamReady
+	core, ibkr, connect = ib_gateway
+	conn = await connect()
+	first = await conn.wait(lambda m: isinstance(m, Welcome))
+	assert "news" in first.features
+	news, ibkr.data.news = ibkr.data.news, []    # started again on an account without a news provider
+	ibkr.stocks.emit(StreamReady(url="x"))
+	again = await conn.wait(lambda m: isinstance(m, Welcome) and m is not first)
+	assert "news" not in again.features and again.account == first.account
+	ibkr.data.news = news
+	ibkr.stocks.emit(StreamReady(url="x"))
+	third = await conn.wait(lambda m: isinstance(m, Welcome) and m is not first and m is not again)
+	assert "news" in third.features
+	conn.got.clear()
+	ibkr.stocks.emit(StreamReady(url="x"))              # nothing changed: no Welcome
+	await asyncio.sleep(0.2)
+	assert not any(isinstance(m, Welcome) for m in conn.got)
 
 async def test_quit_while_waiting_for_ib_gateway_stops_at_once():
 	"""(2026-12-18) Quit while IB Gateway was not running waited until the try to connect came back, which waited

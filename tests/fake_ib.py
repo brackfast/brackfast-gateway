@@ -178,7 +178,7 @@ class FakeData:
 		await asyncio.sleep(0)
 		return FakeLine(self, symbol)
 
-	async def get_news_providers(self, timeout: float = 5.0):
+	async def get_news_providers(self, timeout: float = 5.0, fresh: bool = False):
 		return ["BRFG"] if self.news else []
 
 	async def get_news(self, symbols, limit=50, start=None, end=None):

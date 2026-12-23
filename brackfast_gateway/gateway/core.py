@@ -153,6 +153,8 @@ class GatewayCore:
 			if broker is None:
 				simulation = simulation or Simulation()
 		market.on_state = self._stream_state      # its stream connected / disconnected
+		if hasattr(market, "on_features"):
+			market.on_features = self._features_changed   # IB's news providers asked again after a reconnect
 		self.market = market
 		self.environment = alpaca.environment if alpaca is not None else broker.environment if broker is not None else "paper"
 		self.simulated = simulation is not None     # orders stay in the gateway (sim.py), the source gives the data only
@@ -290,6 +292,16 @@ class GatewayCore:
 		self.event("warning", text)
 		if self.status.state == "starting":
 			self._set_status(text=text)
+
+	def _features_changed(self) -> None:
+		"""The data source's features changed (IB Gateway started again with or without news providers): the clients
+		get the whole Welcome again, as after the late start (2026-12-23)."""
+		if self.status.state != "ready":
+			return                                   # (still starting: the Welcome comes with the start)
+		for client in list(self.clients):
+			self._welcome(client)
+		self.event("info", f"{self.broker.name} features now {', '.join(self.features) or 'none'}: the Welcome "
+			f"sent again to {len(self.clients)} client(s)")
 
 	def _stream_state(self) -> None:
 		trading, market = self.broker.connected, self.market.connected
